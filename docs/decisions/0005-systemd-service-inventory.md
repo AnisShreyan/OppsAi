@@ -9,7 +9,7 @@ The Linux service view needs to show both runtime state and installed service fi
 
 ## Decision
 
-Run fixed, noninteractive `systemctl list-units --all` and `systemctl list-unit-files` queries for system-scope service units. Use the local system manager and merge the results by unit name. The browser requests a snapshot under `server:read` when the panel opens or refreshes.
+Run fixed, noninteractive `systemctl list-units --all` and `systemctl list-unit-files '*.service'` queries for system-scope service units. The fixed pattern filters the installed-file query at the local system manager. Merge the results by unit name. The browser requests a snapshot under `server:read` when the panel opens or refreshes.
 
 Service detail uses the same permission and checks the exact unit name against a fresh inventory. For loaded units, a fixed `systemctl show` query reads identity, status, and available process and cgroup counters. The unit name is a single argument after the option delimiter. Installed-only units use the listing result. Responses use an allowlist of fields.
 

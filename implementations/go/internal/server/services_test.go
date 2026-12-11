@@ -44,7 +44,7 @@ network.target static -
 			}
 			return []byte(loaded), nil
 		case 2:
-			if !slices.Equal(args, append(options, "list-unit-files")) {
+			if !slices.Equal(args, append(options, "list-unit-files", "*.service")) {
 				t.Fatalf("unexpected installed service query: %v", args)
 			}
 			return []byte(installed), nil

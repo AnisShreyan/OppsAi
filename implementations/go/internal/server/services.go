@@ -52,7 +52,8 @@ func discoverSystemdServices(
 	if err != nil {
 		return nil, fmt.Errorf("list loaded systemd services: %w", err)
 	}
-	installed, err := run(ctx, systemctl, append(options, "list-unit-files")...)
+	// Limit the manager's unit file scan to services as well as filtering the display.
+	installed, err := run(ctx, systemctl, append(options, "list-unit-files", "*.service")...)
 	if err != nil {
 		return nil, fmt.Errorf("list installed systemd service files: %w", err)
 	}

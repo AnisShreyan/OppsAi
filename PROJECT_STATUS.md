@@ -17,18 +17,18 @@ Opps AI is a self-hosted infrastructure control plane. The Go foundation runs as
 - [x] AUTH-005 — Verified persistent authentication audit events with fixed metadata and atomic authentication state changes.
 - [x] AUTH-006 — Verified token validation, administrator creation, signed-in server and security review, skippable integrations, and durable setup completion.
 - [x] HOST-001 — Verified authenticated readings for CPU usage, memory, data disk, uptime, OS, hostname, and architecture.
+- [x] HOST-002 — Verified the Go binary, shipped systemd unit, and authenticated service discovery and details on Ubuntu 24.04 LTS AMD64 and ARM64 guests.
 - [x] HOST-003 — Added 1-, 5-, and 15-minute load averages and local network interfaces to the authenticated server snapshot and dashboard.
 - [x] HOST-004 — Added a paginated, read-only process inventory under `server:read` with PID, name, state, CPU usage, and resident memory.
 - [x] HOST-005 — Added a read-only inventory of local TCP listening sockets under `server:read`.
 - [x] HOST-006 — Added read-only discovery of loaded and installed systemd services under `server:read`.
 - [x] HOST-007 — Added read-only systemd service details under `server:read` with unit states and available process and resource counters.
+- [x] RELEASE-001 — Verified locally signed installation, update, removal, and recovery on Ubuntu 24.04 LTS AMD64 and ARM64 guests.
 
 ## Pending and blocked
 
 - [ ] FOUNDATION-007 — Observe a hosted GitHub Actions build. Workflow is configured and local equivalents passed. Requires changes in the remote repository.
 - [ ] INTEGRATION-001 — Add configurable AI and discovery steps when their integrations are available.
-- [ ] HOST-002 — Run the Go binary and systemd service on disposable supported Linux hosts across AMD64 and ARM64. Needs test environments.
-- [ ] RELEASE-001 — Validate signed install, update, uninstall, and recovery. Needs Linux coverage and release signing and hosting.
 - [ ] RUNTIME-001 — Define and verify Rust compatibility fixtures before runtime selection or migration.
 
 ## Technical debt, known issues, and security
@@ -52,10 +52,12 @@ Credential throttling is in-process. Expired sessions are rejected immediately a
 | Host snapshot | Go tests verified valid load readings, index-ordered interfaces, a local loopback address, and cancellation handling. Chromium verified live load and IP display, an unavailable load reading, and an empty interface list. Runtime checks ran on macOS. |
 | Process inventory | Go tests verified authentication, pagination, state and resource parsing, unavailable values, and cancellation. Chromium verified a live server process row through a viewer session and the inventory layout at 375 px. Runtime checks ran on macOS. |
 | Listening socket inventory | Go tests verified authentication, read-only methods, cancellation, and Linux and macOS parsing with established connections filtered out. Chromium verified that opening and closing a temporary TCP listener updated the inventory through a viewer session. Live checks ran on macOS. |
-| Linux service discovery | Go tests verified read-only command arguments, merged unit and file states, command failure handling, and authorization. Chromium verified the macOS unsupported response and rendered active and unloaded services from fixtures. Linux live execution requires a systemd host and remains pending. |
-| Linux service details | Go tests verified exact unit selection, fixed command arguments, permitted response fields, unavailable counters, and API authorization and method checks. Chromium verified loaded and installed-only details in a viewer session. Linux systemd runtime execution remains pending under HOST-002. |
+| Linux service discovery and details | Go server tests passed in Ubuntu 24.04.5 LTS guests with systemd 255 on virtualized ARM64 and QEMU-emulated AMD64. A viewer session verified live discovery and matched the shipped unit's detail PID and state against systemd. Both hosts reported task count, memory, and CPU time. An installed-only unit stayed unloaded after both reads. Anonymous reads and write methods were rejected. |
+| Linux systemd service | The checksum-verified release binaries started under the unchanged unit as the dedicated service user. Verified readiness, the embedded dashboard, private SQLite state, restart with persisted setup, and clean stop in both guests. |
+| AMD64 installed-unit query | The emulated guest exposed the three-second timeout. Adding a fixed service pattern to the manager query preserved the returned service rows and reduced two samples from 3.15–3.19 seconds to 1.83–1.87 seconds. Live discovery and details passed after the change. |
 | Development proxy | `make dev` served Vite and proxied readiness and administrator setup using a fresh database and custom Go port. |
-| `make release` | Built Linux AMD64 and ARM64 binaries and verified SHA-256 checksums. Linux runtime tests are pending. |
+| `make release` | Built Linux AMD64 and ARM64 binaries and verified the SHA-256 manifest covering both binaries and the shipped systemd unit. |
+| Signed release lifecycle | `scripts/test-release-linux.py` passed on Ubuntu 24.04.5 LTS with systemd 255 on virtualized ARM64 and QEMU-emulated AMD64. Ephemeral signing keys covered wrong-key and tampered-unit rejection, unprivileged service startup with private state, signed updates, recovery after failed readiness and SIGKILL, explicit rollback, and uninstall/reinstall with retained setup. The first ARM64 run exposed the systemd start rate limit during rapid maintenance. The lifecycle passed after resetting the retry counter before a deliberate update or recovery start. |
 | Startup and idle | Apple M5/macOS ARM64, median 14.4 ms to readiness, 17.14 MiB idle RSS, 0.0% sampled idle CPU. |
 
 [Performance methods and benchmark results](docs/PERFORMANCE.md)
@@ -74,8 +76,8 @@ No environment overrides are required for default startup. Optional settings are
 | Install script hosting | Serve the installer | Phase 19 | Placeholder only. Needs HTTPS and immutable releases. | Unknown | Domain and package hosting. |
 | Documentation hosting | Public usage and contribution guides | Phase 20 | In-repository docs available. Public host pending. | Unknown | Hosting decision and publish access. |
 | Linux test VPS instances | Distro and recovery rehearsals | Phases 19–20 | Needs disposable Ubuntu and Debian targets. | Unknown | Test account or VM access. |
-| AMD64 test environment | Runtime and installer QA | Phase 19 | Cross-build only. Needs an AMD64 Linux target. | Unknown | VM or host access. |
-| ARM64 test environment | Runtime and installer QA | Phase 19 | Cross-build only. Needs an ARM64 Linux target. | Unknown | VM or host access. |
+| AMD64 test environment | Runtime and installer QA | Phase 19 | Ubuntu 24.04 LTS runtime and signed lifecycle verified in a QEMU system VM. | Unknown | Broader distribution coverage pending. |
+| ARM64 test environment | Runtime and installer QA | Phase 19 | Ubuntu 24.04 LTS runtime and signed lifecycle verified in a Lima system VM. | Unknown | Broader distribution coverage pending. |
 | CI/CD infrastructure | Reproducible validation and publication | Public release | GitHub Actions config added. Hosted scheduling and release jobs pending. | Unknown | Repo and release credentials where applicable. |
 | Release signing keys | Verify artifact provenance | Phase 19 | Pending. Needs protected offline or managed signing and rotation. | Unknown | Owner and key policy. |
 | AI authentication requirements | Provider sign-in and terms review | Phase 10 | Review documented Codex flows with current runtime. No credentials requested. | Unknown | Supported client auth and trust model. |
@@ -89,8 +91,8 @@ No environment overrides are required for default startup. Optional settings are
 
 ## Next task
 
-**HOST-002** — Validate the Go binary, systemd service, and service inspection on supported AMD64 and ARM64 Linux hosts. Requires disposable Linux test environments.
+**FOUNDATION-007** — Observe the hosted GitHub Actions build after the changes are published to the remote repository.
 
 ## Last development session
 
-2026-12-11. Added read-only systemd service details to the authenticated API and dashboard. `make check`, `make race`, and `make test-e2e` passed. Linux AMD64 and ARM64 release builds passed checksum verification. Source changes remain in the working tree for review.
+2026-12-11. Implemented and verified the locally signed release lifecycle on Ubuntu 24.04 LTS AMD64 and ARM64 guests. `make check`, `make race`, `make test-e2e`, `make release`, and the two guest lifecycle suites passed. Production signing key custody, artifact hosting, and testing the broader distribution matrix remain pending.

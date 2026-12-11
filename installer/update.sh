@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' 'The update scaffold is gated pending signed releases and Linux installation testing.' >&2
-exit 2
+source "$(/usr/bin/dirname -- "$0")/release.sh"
+release_main update "$@"

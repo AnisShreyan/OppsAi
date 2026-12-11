@@ -46,7 +46,7 @@ Open **Linux services** on a systemd host and select a service name to inspect i
 | `frontend` | Svelte application and browser tests |
 | `database` | Shared versioned SQL migrations and sqlc queries |
 | `contracts` | Versioned OpenAPI and configuration schema |
-| `installer` | Gated installation scaffolds and an example systemd unit |
+| `installer` | Signed Linux release lifecycle scripts and the systemd unit |
 | `docs` | Architecture, development, test, security, and release documentation |
 
 See [project status](PROJECT_STATUS.md), [developer setup](docs/DEVELOPMENT.md), and [the roadmap](ROADMAP.md). Keep this milestone on loopback. Public installation and remote production access are future work.
