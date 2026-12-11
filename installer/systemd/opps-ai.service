@@ -1,0 +1,29 @@
+# Example unit for distribution testing. It requires an installed and verified binary.
+[Unit]
+Description=Opps AI infrastructure dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=opps-ai
+Group=opps-ai
+StateDirectory=opps-ai
+StateDirectoryMode=0700
+UMask=0077
+Environment=OPPS_ADDR=127.0.0.1:8080
+Environment=OPPS_DATA_DIR=/var/lib/opps-ai
+ExecStart=/usr/local/bin/opps serve
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
