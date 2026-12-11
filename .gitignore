@@ -1,5 +1,6 @@
 /.env
 /.data/
+/.data-rust/
 /dist/
 /frontend/node_modules/
 /frontend/dist/
@@ -11,3 +12,4 @@
 .DS_Store
 /frontend/test-results/
 /frontend/playwright-report/
+/implementations/rust/target/

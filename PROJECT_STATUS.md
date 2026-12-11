@@ -1,6 +1,6 @@
 # Opps AI project status
 
-Opps AI is a self-hosted infrastructure control plane. The Go foundation runs as one unprivileged process with embedded SQLite and a Svelte dashboard. Current version is **0.1.0-dev**. Phase 01 is implemented and verified locally. Phase 02 includes loopback authentication, role-based permissions, browser password changes, local password recovery, persistent authentication auditing, and a first-run wizard for the current integrations. See [Roadmap](ROADMAP.md) and the [334-feature matrix](docs/FEATURE_MATRIX.md).
+Opps AI is a self-hosted infrastructure control plane. The Go and Rust backends each run as one unprivileged process with embedded SQLite and a Svelte dashboard. Current version is **0.1.0-dev**. Phase 01 is implemented and verified locally. Phase 02 includes loopback authentication, role-based permissions, browser password changes, local password recovery, persistent authentication auditing, and a first-run wizard for the current integrations. See [Roadmap](ROADMAP.md) and the [334-feature matrix](docs/FEATURE_MATRIX.md).
 
 ## Completed
 
@@ -27,10 +27,11 @@ Opps AI is a self-hosted infrastructure control plane. The Go foundation runs as
 - [x] INTEGRATION-001 — Added a skippable AI step and saved dashboard discovery choices for supported local inventories during first-run setup.
 - [x] RELEASE-001 — Verified locally signed installation, update, removal, and recovery on Ubuntu 24.04 LTS AMD64 and ARM64 guests.
 - [x] RUNTIME-001 — Defined shared runtime compatibility fixtures and verified them against the Go reference executable.
+- [x] P21-001 — Built the independent Rust backend with the shared dashboard, HTTP API, environment settings, and SQLite migrations. Verified the runtime fixtures on macOS and Ubuntu ARM64.
 
 ## Pending and blocked
 
-- [ ] P21-011 — Verify both implementations against the shared fixtures, including exchanging backups and rehearsing recovery. Requires an independent Rust executable.
+- [ ] P21-011 — Complete broader feature parity and interrupted migration recovery testing. Both runtimes passed the shared fixtures and opened disposable backups produced by the other.
 
 ## Technical debt, known issues, and security
 
@@ -46,6 +47,8 @@ Credential throttling is in-process. Expired sessions are rejected immediately a
 | `make race` | Passed for API, authentication, config, database, and server packages. |
 | `make test-e2e` | Both embedded Chromium flows passed. Covers first-run defaults and custom discovery choices, host inventories, Linux service fixtures, password changes, and sign-out. |
 | `make test-compatibility` | Passed against the Go executable. Verified eight configuration cases, the HTTP setup and cookie contracts, legacy migration 2 through 5, synthetic Argon2id and SHA-256 vectors, viewer permissions, and isolated SQLite backup restore with a live session and discovery preferences. |
+| Rust backend | Formatting, Clippy with warnings denied, and three Rust tests passed. The shared runtime suite passed on macOS and Ubuntu 24.04.5 LTS ARM64. Both Chromium flows passed against Rust on macOS. The Linux run verified a live TCP listener, process pagination, and systemd inventory and detail. A macOS terminal smoke test confirmed hidden CLI password entry, restored terminal echo, and session revocation. |
+| Backup interchange | On macOS, Go and Rust each opened an isolated SQLite backup produced by the other while preserving the original session and discovery preferences. |
 | GitHub Actions | The hosted `Check` workflow passed on published `main` commit `dd317f8`. Setup, Go and frontend checks, race tests, generated SQL verification, Chromium end-to-end tests, and Linux release builds all passed. [Workflow run](https://github.com/AnisShreyan/OppsAi/actions/runs/48826603843) |
 | Browser password change | Go tests passed for origin and session checks, wrong and invalid credentials, rollback after failed session deletion, and stale hash and session checks. Chromium confirmed revocation across two sessions, rejection of the old password, and sign-in with the new one. |
 | Password reset | Go integration coverage passed for transaction rollback, invalid passwords, concurrent login, and stale-hash rejection. A macOS terminal smoke test verified hidden input, cancellation, terminal restoration, session revocation, and sign-in with the replacement password on a running server. |
@@ -94,8 +97,8 @@ No environment overrides are required for default startup. Optional settings are
 
 ## Next task
 
-**P21-011** — Cross-runtime parity and migration validation require a Rust executable. The shared fixture suite is ready for that validation.
+**P21-011** — Complete cross-runtime parity and rehearse recovery after an interrupted migration before enabling runtime selection.
 
 ## Last development session
 
-2026-12-11. Added runtime v1 compatibility fixtures and a black-box test target. The Go reference passed `make test-compatibility`, `make check`, `make race`, and both Chromium tests. Linux AMD64 and ARM64 release artifacts passed checksum verification.
+2026-12-11. Built the independent Rust backend and verified the shared runtime fixtures on macOS and Ubuntu ARM64. Both Chromium tests passed against Rust on macOS. Go passed `make check`, `make race`, and `make test-compatibility`. Disposable SQLite backups opened in both directions.

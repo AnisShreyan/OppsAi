@@ -38,11 +38,14 @@ Open **Linux services** on a systemd host and select a service name to inspect i
 
 `make check` runs Go and frontend checks. `make race` runs Go's race detector. `make test-e2e` runs the browser flow after Chromium is installed with `npm --prefix frontend exec -- playwright install chromium`.
 
+The independent Rust backend can be built with `make build-rust` and verified with `make test-rust-compatibility`. It embeds the same dashboard and uses the shared SQLite migrations. [Rust build and compatibility guide](docs/RUST_EDITION.md)
+
 ## Repository
 
 | Path | Contents |
 | --- | --- |
 | `implementations/go` | CLI, HTTP API, SQLite, authentication, host inspection, and embedded dashboard |
+| `implementations/rust` | Independent Rust CLI and backend with embedded shared frontend and migrations |
 | `frontend` | Svelte application and browser tests |
 | `database` | Shared versioned SQL migrations and sqlc queries |
 | `contracts` | Versioned OpenAPI and configuration schema |

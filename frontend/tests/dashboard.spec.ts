@@ -13,7 +13,7 @@ async function withOpps(run: (installation: {
 }) => Promise<void>) {
   const dir = await mkdtemp(resolve(tmpdir(), 'opps-browser-'))
   const env = { ...process.env, OPPS_ADDR: '127.0.0.1:18080', OPPS_DATA_DIR: resolve(dir, 'data') }
-  const binary = resolve('../dist/opps')
+  const binary = resolve(process.env.OPPS_TEST_BINARY ?? '../dist/opps')
   const proc = spawn(binary, ['serve'], { env, stdio: 'ignore' })
   try {
     await expect.poll(async () => {

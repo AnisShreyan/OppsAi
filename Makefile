@@ -3,7 +3,7 @@ GO_DIR := implementations/go
 GO_MIGRATIONS := $(GO_DIR)/internal/database/migrations
 SQLC := github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 
-.PHONY: setup dev dev-backend dev-frontend setup-token build test lint check race benchmark release generate migrations test-e2e test-compatibility
+.PHONY: setup dev dev-backend dev-frontend setup-token build build-rust test lint check race benchmark release generate migrations test-e2e test-compatibility test-rust-compatibility
 
 setup:
 	npm --prefix frontend ci
@@ -31,6 +31,10 @@ setup-token: migrations
 build: migrations
 	./scripts/build.sh
 
+build-rust:
+	npm --prefix frontend run build
+	cargo build --locked --release --manifest-path implementations/rust/Cargo.toml
+
 test: migrations
 	./scripts/test.sh
 
@@ -50,6 +54,9 @@ test-e2e: build
 
 test-compatibility: build
 	python3 scripts/check-runtime-compatibility.py dist/opps
+
+test-rust-compatibility: build-rust
+	python3 scripts/check-runtime-compatibility.py implementations/rust/target/release/opps
 
 benchmark: migrations
 	./scripts/benchmark.sh
