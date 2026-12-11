@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Opps AI environment",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "OPPS_ADDR": {
+      "type": "string",
+      "default": "127.0.0.1:8080",
+      "description": "Numeric loopback address and port, including brackets for IPv6. The application validates loopback and port range.",
+      "pattern": "^([0-9.]+|\\[[0-9a-fA-F:]+\\]):[1-9][0-9]{0,4}$"
+    },
+    "OPPS_DATA_DIR": {
+      "type": "string",
+      "minLength": 1,
+      "default": ".data",
+      "description": "Private data directory. A relative path is resolved from the launch directory."
+    },
+    "OPPS_LOG_LEVEL": {
+      "type": "string",
+      "default": "info",
+      "pattern": "^([Dd][Ee][Bb][Uu][Gg]|[Ii][Nn][Ff][Oo]|[Ww][Aa][Rr][Nn]|[Ee][Rr][Rr][Oo][Rr])([+-][0-9]+)?$"
+    }
+  }
+}

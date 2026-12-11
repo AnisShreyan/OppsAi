@@ -1,0 +1,17 @@
+name: Bug report
+description: Report an unexpected behavior in Opps AI
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include platform, architecture, and how the binary or dev server was started.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Steps, expected behavior, and observed behavior
+      description: Remove credentials and sensitive host information.
+    validations:
+      required: true

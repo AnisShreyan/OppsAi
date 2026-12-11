@@ -1,0 +1,10 @@
+name: Feature request
+description: Suggest an improvement to Opps AI
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: Include the use case and related roadmap phase if applicable.
+    validations:
+      required: true

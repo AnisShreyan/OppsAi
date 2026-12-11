@@ -1,0 +1,23 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: implementations/go/go.mod
+          cache-dependency-path: implementations/go/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: make setup
+      - run: make check race
+      - run: make generate && git diff --exit-code -- implementations/go/internal/database/queries
+      - run: npm --prefix frontend exec -- playwright install --with-deps chromium
+      - run: make test-e2e release
