@@ -10,6 +10,7 @@ Opps AI is a self-hosted infrastructure control plane. The Go foundation runs as
 - [x] FOUNDATION-004 — Built and served the responsive dashboard with light and dark themes and authenticated host readings.
 - [x] FOUNDATION-005 — Built standalone macOS ARM64 and Linux AMD64/ARM64 binaries. Verified Linux artifact checksums and the macOS binary in Chromium.
 - [x] FOUNDATION-006 — Added local validation, browser and race tests, benchmarks, documentation, and the draft Linux installer and service templates.
+- [x] FOUNDATION-007 — Published `dd317f8` to `origin/main` and verified its hosted GitHub Actions `Check` workflow passed. [Workflow run](https://github.com/AnisShreyan/OppsAi/actions/runs/48826603843)
 - [x] AUTH-001 — Verified one-time token expiry and rotation, concurrent setup, Argon2id, session expiry, login and logout, origin checks, and throttling.
 - [x] AUTH-002 — Verified `opps reset-password` with hidden password confirmation and atomic session revocation. Concurrent logins check the verified hash at session creation.
 - [x] AUTH-003 — Verified administrator and viewer permissions on authenticated routes, including existing sessions and a role check inside the password change transaction.
@@ -27,7 +28,6 @@ Opps AI is a self-hosted infrastructure control plane. The Go foundation runs as
 
 ## Pending and blocked
 
-- [ ] FOUNDATION-007 — Observe a hosted GitHub Actions build. Workflow is configured and local equivalents passed. Requires changes in the remote repository.
 - [ ] INTEGRATION-001 — Add configurable AI and discovery steps when their integrations are available.
 - [ ] RUNTIME-001 — Define and verify Rust compatibility fixtures before runtime selection or migration.
 
@@ -44,6 +44,7 @@ Credential throttling is in-process. Expired sessions are rejected immediately a
 | `make check` | Go packages, vet and formatting, Svelte strict type checking, 2 Vitest tests, 16 API operations and 3 configuration keys passed. |
 | `make race` | Passed for API, authentication, config, database, and server packages. |
 | `make test-e2e` | Embedded Chromium flow passed. Covers first-run setup, host inventories, Linux service inventory and detail fixtures, password changes, and sign-out. |
+| GitHub Actions | The hosted `Check` workflow passed on published `main` commit `dd317f8`. Setup, Go and frontend checks, race tests, generated SQL verification, Chromium end-to-end tests, and Linux release builds all passed. [Workflow run](https://github.com/AnisShreyan/OppsAi/actions/runs/48826603843) |
 | Browser password change | Go tests passed for origin and session checks, wrong and invalid credentials, rollback after failed session deletion, and stale hash and session checks. Chromium confirmed revocation across two sessions, rejection of the old password, and sign-in with the new one. |
 | Password reset | Go integration coverage passed for transaction rollback, invalid passwords, concurrent login, and stale-hash rejection. A macOS terminal smoke test verified hidden input, cancellation, terminal restoration, session revocation, and sign-in with the replacement password on a running server. |
 | Authentication audit | Go tests verified restart persistence, fixed event fields, rollback when an audit insert fails, and migration from an existing SQLite schema with active identity data. Verified the documented read-only SQLite query against an event from the setup command. |
@@ -78,7 +79,7 @@ No environment overrides are required for default startup. Optional settings are
 | Linux test VPS instances | Distro and recovery rehearsals | Phases 19–20 | Needs disposable Ubuntu and Debian targets. | Unknown | Test account or VM access. |
 | AMD64 test environment | Runtime and installer QA | Phase 19 | Ubuntu 24.04 LTS runtime and signed lifecycle verified in a QEMU system VM. | Unknown | Broader distribution coverage pending. |
 | ARM64 test environment | Runtime and installer QA | Phase 19 | Ubuntu 24.04 LTS runtime and signed lifecycle verified in a Lima system VM. | Unknown | Broader distribution coverage pending. |
-| CI/CD infrastructure | Reproducible validation and publication | Public release | GitHub Actions config added. Hosted scheduling and release jobs pending. | Unknown | Repo and release credentials where applicable. |
+| CI/CD infrastructure | Reproducible validation and publication | Public release | GitHub Actions checks passed on published `main` commit `dd317f8`. Release publication jobs are pending. | Unknown | Release credentials and hosting for publication. |
 | Release signing keys | Verify artifact provenance | Phase 19 | Pending. Needs protected offline or managed signing and rotation. | Unknown | Owner and key policy. |
 | AI authentication requirements | Provider sign-in and terms review | Phase 10 | Review documented Codex flows with current runtime. No credentials requested. | Unknown | Supported client auth and trust model. |
 | Embedding provider | Semantic retrieval | Optional Phase 12 | Deferred while FTS5 is evaluated. | Unknown | Relevance benchmarks and approved provider. |
@@ -91,8 +92,8 @@ No environment overrides are required for default startup. Optional settings are
 
 ## Next task
 
-**FOUNDATION-007** — Observe the hosted GitHub Actions build after the changes are published to the remote repository.
+**INTEGRATION-001** — Add configurable AI and discovery steps as their integrations become available.
 
 ## Last development session
 
-2026-12-11. Implemented and verified the locally signed release lifecycle on Ubuntu 24.04 LTS AMD64 and ARM64 guests. `make check`, `make race`, `make test-e2e`, `make release`, and the two guest lifecycle suites passed. Production signing key custody, artifact hosting, and testing the broader distribution matrix remain pending.
+2026-12-11. Pushed the Linux systemd and signed release changes to `origin/main` as `dd317f8`. The hosted `Check` workflow passed. The signed lifecycle was also verified in disposable Ubuntu 24.04 LTS AMD64 and ARM64 guests. Production signing key custody, artifact hosting, and testing the broader distribution matrix remain pending. [Workflow run](https://github.com/AnisShreyan/OppsAi/actions/runs/48826603843)
