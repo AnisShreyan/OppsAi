@@ -1,0 +1,42 @@
+[
+  {
+    "name": "unset settings use the default private directory",
+    "environment": {},
+    "directory": ".data"
+  },
+  {
+    "name": "empty settings use defaults",
+    "environment": {"OPPS_ADDR": "", "OPPS_DATA_DIR": "", "OPPS_LOG_LEVEL": ""},
+    "directory": ".data"
+  },
+  {
+    "name": "numeric IPv4 loopback and a custom relative directory",
+    "environment": {"OPPS_ADDR": "127.0.0.2:65535", "OPPS_DATA_DIR": "state/local", "OPPS_LOG_LEVEL": "DEBUG"},
+    "directory": "state/local"
+  },
+  {
+    "name": "bracketed numeric IPv6 loopback and a log level offset",
+    "environment": {"OPPS_ADDR": "[0:0:0:0:0:0:0:1]:1", "OPPS_LOG_LEVEL": "info+2"},
+    "directory": ".data"
+  },
+  {
+    "name": "reject wildcard listener",
+    "environment": {"OPPS_ADDR": "0.0.0.0:8080"},
+    "invalidSetting": "OPPS_ADDR"
+  },
+  {
+    "name": "reject a hostname listener",
+    "environment": {"OPPS_ADDR": "localhost:8080"},
+    "invalidSetting": "OPPS_ADDR"
+  },
+  {
+    "name": "reject an out-of-range port",
+    "environment": {"OPPS_ADDR": "127.0.0.1:65536"},
+    "invalidSetting": "OPPS_ADDR"
+  },
+  {
+    "name": "reject an unknown log level",
+    "environment": {"OPPS_LOG_LEVEL": "trace"},
+    "invalidSetting": "OPPS_LOG_LEVEL"
+  }
+]

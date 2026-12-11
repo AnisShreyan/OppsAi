@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -262,18 +263,42 @@ func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) session(w http.ResponseWriter, _ *http.Request, principal auth.Principal) {
 	send(w, 200, struct {
-		Username      string            `json:"username"`
-		Role          auth.Role         `json:"role"`
-		Permissions   []auth.Permission `json:"permissions"`
-		SetupComplete bool              `json:"setupComplete"`
+		Username                  string            `json:"username"`
+		Role                      auth.Role         `json:"role"`
+		Permissions               []auth.Permission `json:"permissions"`
+		SetupComplete             bool              `json:"setupComplete"`
+		DiscoverySources          []string          `json:"discoverySources"`
+		AvailableDiscoverySources []string          `json:"availableDiscoverySources"`
 	}{
 		Username: principal.Username, Role: principal.Role, Permissions: principal.Role.Permissions(),
-		SetupComplete: principal.SetupComplete,
+		SetupComplete: principal.SetupComplete, DiscoverySources: principal.DiscoverySources,
+		AvailableDiscoverySources: server.AvailableDiscoverySources(),
 	})
 }
 
 func (a *app) completeSetup(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	if err := a.auth.CompleteSetup(r.Context(), sessionToken(r), principal.Role); err != nil {
+	var sources []string
+	if r.ContentLength != 0 {
+		var body *struct {
+			DiscoverySources []string `json:"discoverySources"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		if body == nil {
+			failure(w, r, 400, "invalid_json", "Expected a JSON object.")
+			return
+		}
+		sources = body.DiscoverySources
+		available := server.AvailableDiscoverySources()
+		for index, source := range sources {
+			if !slices.Contains(available, source) || slices.Contains(sources[:index], source) {
+				failure(w, r, 400, "invalid_discovery_sources", "Choose distinct discovery sources available on this host.")
+				return
+			}
+		}
+	}
+	if err := a.auth.CompleteSetup(r.Context(), sessionToken(r), principal.Role, sources); err != nil {
 		a.authorizationFailure(w, r, err)
 		return
 	}

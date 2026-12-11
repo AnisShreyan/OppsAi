@@ -18,7 +18,7 @@ The service has one local account. First-run setup and migration 00003 grant tha
 | `session:revoke` | Sign out the current session | Yes | Yes |
 | `password:change` | Verify the current password, change it, and revoke all sessions | Yes | Denied |
 | `server:read` | Read the host snapshot, local processes, TCP listeners, systemd inventory, and service details | Yes | Yes |
-| `setup:complete` | Complete first-run review | Yes | Denied |
+| `setup:complete` | Complete first-run review and save dashboard discovery preferences | Yes | Denied |
 
 Authenticated requests with insufficient permission return 403. The password and first-run completion writes recheck the live session and its stored role. Public health, readiness, version, first-run status, and login operations follow their existing checks. First-run token validation and administrator creation share the setup rate limit. The validator leaves the token available for creation, which consumes it. CLI setup-token issuance and password recovery use the local service account and data directory as their authority.
 

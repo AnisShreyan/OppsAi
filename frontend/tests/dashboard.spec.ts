@@ -8,7 +8,9 @@ import { expect, test } from '@playwright/test'
 
 const baseURL = 'http://127.0.0.1:18080'
 
-test('completes first-run setup, shows live data, and changes the administrator password across sessions', async ({ page, browser }) => {
+async function withOpps(run: (installation: {
+  dir: string; env: NodeJS.ProcessEnv; binary: string; pid: number
+}) => Promise<void>) {
   const dir = await mkdtemp(resolve(tmpdir(), 'opps-browser-'))
   const env = { ...process.env, OPPS_ADDR: '127.0.0.1:18080', OPPS_DATA_DIR: resolve(dir, 'data') }
   const binary = resolve('../dist/opps')
@@ -21,6 +23,21 @@ test('completes first-run setup, shows live data, and changes the administrator 
         return 0
       }
     }).toBe(200)
+    const pid = proc.pid
+    if (pid == null) throw new Error('Server process did not start')
+    await run({ dir, env, binary, pid })
+  } finally {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const exited = once(proc, 'exit')
+      proc.kill('SIGTERM')
+      await exited
+    }
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+test('completes first-run setup, shows live data, and changes the administrator password across sessions', async ({ page, browser }) => {
+  await withOpps(async ({ dir, env, binary, pid }) => {
     const token = execFileSync(binary, ['setup'], { env, encoding: 'utf8' }).trim()
     const password = 'disposable-browser-test-password'
     await page.goto('/')
@@ -52,15 +69,19 @@ test('completes first-run setup, shows live data, and changes the administrator 
     await page.reload()
     await expect(page.getByRole('heading', { name: 'Review your server' })).toBeVisible()
     await page.getByRole('button', { name: 'Continue' }).click()
-    await expect(page.getByRole('heading', { name: 'Optional integrations' })).toBeVisible()
-    await expect(page.getByText('Unavailable in this build')).toHaveCount(2)
-    await page.getByRole('button', { name: 'Skip optional integrations' }).click()
+    await expect(page.getByRole('heading', { name: 'AI provider' })).toBeVisible()
+    await page.getByRole('button', { name: 'Continue without AI' }).click()
+    await expect(page.getByRole('heading', { name: 'Local discovery' })).toBeVisible()
+    await page.getByRole('checkbox', { name: 'Processes', exact: true }).uncheck()
+    await page.getByRole('button', { name: 'Use defaults' }).click()
     await expect(page.getByRole('heading', { name: 'Review security and access' })).toBeVisible()
     await expect(page.getByText('Change the account password')).toBeVisible()
     await page.getByRole('button', { name: 'Finish setup', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Setup complete' })).toBeVisible()
     await page.getByRole('button', { name: 'Open dashboard' }).click()
     await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+    const defaultSession = await page.request.get('/api/v1/auth/session')
+    expect((await defaultSession.json()).discoverySources).toBeNull()
     await expect(page.getByRole('status')).toContainText('Platform ready')
     await expect(page.getByText(process.platform === 'darwin' ? 'macOS' : 'Linux', { exact: true })).toBeVisible()
     await expect(page.getByRole('progressbar', { name: 'Memory' })).toBeVisible()
@@ -136,8 +157,6 @@ with sqlite3.connect(sys.argv[1]) as db:
     await expect(page.getByRole('status')).toContainText('Platform ready')
     await expect(page.getByRole('button', { name: 'Change password' })).toHaveCount(0)
 
-    const pid = proc.pid
-    if (pid == null) throw new Error('Server process did not start')
     const inventory = await page.request.get(`/api/v1/server/processes?afterPid=${pid - 1}&limit=1`)
     expect(inventory.status()).toBe(200)
     const { processes } = await inventory.json()
@@ -235,12 +254,46 @@ with sqlite3.connect(sys.argv[1]) as db:
     await page.getByRole('button', { name: 'Sign out' }).click()
     await expect(page.getByRole('heading', { name: 'Sign in to Opps AI' })).toBeVisible()
     expect((await page.request.get('/api/v1/server')).status()).toBe(401)
-  } finally {
-    if (proc.exitCode === null && proc.signalCode === null) {
-      const exited = once(proc, 'exit')
-      proc.kill('SIGTERM')
-      await exited
+  })
+})
+
+test('saves supported local discovery choices from first-run setup', async ({ page }) => {
+  await withOpps(async ({ binary, env }) => {
+    const token = execFileSync(binary, ['setup'], { env, encoding: 'utf8' }).trim()
+    const credentials = { username: 'discovery-admin', password: 'disposable-discovery-password' }
+    const setup = await page.request.post('/api/v1/setup/administrator', {
+      headers: { Origin: baseURL }, data: { ...credentials, token },
+    })
+    expect(setup.status()).toBe(201)
+    await page.goto('/')
+    await page.getByLabel('Username').fill(credentials.username)
+    await page.getByLabel('Password', { exact: true }).fill(credentials.password)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    await page.getByRole('button', { name: 'Continue without AI' }).click()
+
+    const processes = page.getByRole('checkbox', { name: 'Processes', exact: true })
+    const sockets = page.getByRole('checkbox', { name: 'Listening sockets' })
+    const services = page.getByRole('checkbox', { name: 'Linux services' })
+    await expect(processes).toBeChecked()
+    await sockets.uncheck()
+    if (await services.count()) await services.uncheck()
+    if (process.platform !== 'linux') await expect(services).toHaveCount(0)
+    await page.getByRole('button', { name: 'Use selection' }).click()
+    await page.getByRole('button', { name: 'Back' }).click()
+    await expect(sockets).not.toBeChecked()
+    await page.getByRole('button', { name: 'Use selection' }).click()
+    await page.getByRole('button', { name: 'Finish setup' }).click()
+    await page.getByRole('button', { name: 'Open dashboard' }).click()
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+      await expect(page.getByText('Processes', { exact: true })).toBeVisible()
+      await expect(page.getByText('Listening sockets', { exact: true })).toHaveCount(0)
+      await expect(page.getByText('Linux services', { exact: true })).toHaveCount(0)
+      const session = await page.request.get('/api/v1/auth/session')
+      expect((await session.json()).discoverySources).toEqual(['processes'])
+      if (attempt === 0) await page.reload()
     }
-    await rm(dir, { recursive: true, force: true })
-  }
+  })
 })

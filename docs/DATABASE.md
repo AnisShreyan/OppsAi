@@ -8,6 +8,8 @@ Migration 00003 adds the stored role with an `administrator` default, which pres
 
 Migration 00004 adds the setup completion flag. Existing accounts start with the review complete. A newly created administrator starts with the review pending. The completion update checks the live session and its role in the same statement that saves the flag.
 
+Migration 00005 adds a nullable `discovery_sources` column to the singleton setup record. `NULL` keeps the default dashboard panels for upgraded or skipped setups. A selected JSON array is stored with setup completion. The empty array represents an explicit choice to hide all optional inventory panels.
+
 Use new versioned SQL files for schema changes. Plan settings, servers, projects and resources, environment variables, containers, deployments and events, domains, database connections, metrics, incidents and events, AI providers, chats and messages, tool executions, approvals, knowledge documents and chunks, automation rules, jobs, backups, notifications, and wider audit coverage when their modules arrive.
 
 Test the SQLite online-backup API or `VACUUM INTO` and verify snapshots with `PRAGMA integrity_check` plus a restore rehearsal before supporting live backups. Encrypt infrastructure secrets using a versioned authenticated-encryption envelope with a separately protected key and a rotation procedure before storing them.

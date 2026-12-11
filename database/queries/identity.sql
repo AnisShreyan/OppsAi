@@ -16,7 +16,8 @@ DELETE FROM setup_token WHERE id = 1 AND digest = CAST(sqlc.arg(digest) AS BLOB)
 INSERT INTO administrators (id, username, password_hash, setup_complete) VALUES (1, ?, ?, 0);
 
 -- name: CompleteSetup :execrows
-UPDATE administrators SET setup_complete = 1
+UPDATE administrators SET setup_complete = 1,
+  discovery_sources = CASE WHEN setup_complete = 0 THEN CAST(sqlc.narg(discovery_sources) AS TEXT) ELSE discovery_sources END
 WHERE id = 1 AND role = sqlc.arg(role)
 AND EXISTS (
   SELECT 1 FROM sessions
@@ -57,7 +58,7 @@ DELETE FROM sessions WHERE administrator_id = 1;
 DELETE FROM sessions WHERE expires_at <= ?;
 
 -- name: SessionPrincipal :one
-SELECT administrators.username, administrators.role, administrators.setup_complete FROM sessions
+SELECT administrators.username, administrators.role, administrators.setup_complete, administrators.discovery_sources FROM sessions
 JOIN administrators ON administrators.id = sessions.administrator_id
 WHERE sessions.digest = ? AND sessions.expires_at > ?;
 

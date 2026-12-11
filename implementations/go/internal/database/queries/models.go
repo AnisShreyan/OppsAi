@@ -9,11 +9,12 @@ import (
 )
 
 type Administrator struct {
-	ID            int64
-	Username      string
-	PasswordHash  string
-	Role          string
-	SetupComplete int64
+	ID               int64
+	Username         string
+	PasswordHash     string
+	Role             string
+	SetupComplete    int64
+	DiscoverySources sql.NullString
 }
 
 type AuthAuditEvent struct {

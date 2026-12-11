@@ -1,0 +1,121 @@
+{
+  "cookie": {"name": "opps_session", "path": "/", "sameSite": "strict", "maxAgeSeconds": 43200},
+  "bootstrap": [
+    {"name": "embedded frontend", "path": "/", "status": 200, "contains": "id=\"app\""},
+    {"name": "health", "path": "/api/v1/health", "status": 200, "expect": {"status": "ok"}},
+    {"name": "readiness", "path": "/api/v1/ready", "status": 200, "expect": {"status": "ready"}},
+    {"name": "CLI and HTTP agree on version", "path": "/api/v1/version", "status": 200, "expect": {"version": "$version"}},
+    {"name": "fresh setup status", "path": "/api/v1/setup", "status": 200, "expect": {"required": true}},
+    {"name": "session required", "path": "/api/v1/auth/session", "status": 401, "error": "unauthenticated"},
+    {"name": "inspection requires a session", "path": "/api/v1/server", "status": 401, "error": "unauthenticated"},
+    {"name": "reject foreign Host", "path": "/api/v1/health", "host": "external.invalid", "status": 403, "error": "host_rejected"},
+    {
+      "name": "reject foreign Origin",
+      "method": "POST",
+      "path": "/api/v1/setup/validate-token",
+      "origin": "http://external.invalid",
+      "body": {"token": "$setupToken"},
+      "status": 403,
+      "error": "origin_rejected"
+    },
+    {
+      "name": "token validation leaves the token usable",
+      "method": "POST", "path": "/api/v1/setup/validate-token",
+      "body": {"token": "$setupToken"}, "status": 204
+    },
+    {
+      "name": "create singleton account",
+      "method": "POST", "path": "/api/v1/setup/administrator",
+      "body": {"token": "$setupToken", "username": "$username", "password": "$password"},
+      "status": 201, "expect": {"required": false}
+    },
+    {
+      "name": "consumed setup token is rejected",
+      "method": "POST", "path": "/api/v1/setup/validate-token",
+      "body": {"token": "$setupToken"}, "status": 403, "error": "invalid_setup_token"
+    },
+    {
+      "name": "login issues a portable session cookie",
+      "method": "POST", "path": "/api/v1/auth/login",
+      "body": {"username": "$username", "password": "$password"},
+      "status": 200, "expect": {"username": "$username"}, "captureSession": "freshSession"
+    },
+    {
+      "name": "first-run review is pending",
+      "path": "/api/v1/auth/session", "session": "$freshSession", "status": 200,
+      "expect": {
+        "username": "$username", "role": "administrator", "setupComplete": false, "discoverySources": null,
+        "permissions": ["session:read", "session:revoke", "password:change", "server:read", "setup:complete"]
+      }
+    },
+    {
+      "name": "complete setup with local discovery",
+      "method": "POST", "path": "/api/v1/setup/complete", "session": "$freshSession",
+      "body": {"discoverySources": ["processes"]}, "status": 204
+    },
+    {
+      "name": "repeated completion accepts a different valid selection",
+      "method": "POST", "path": "/api/v1/setup/complete", "session": "$freshSession",
+      "body": {"discoverySources": ["listeners"]}, "status": 204
+    }
+  ],
+  "restored": [
+    {
+      "name": "SQLite backup preserves the account, session, and first discovery selection",
+      "path": "/api/v1/auth/session", "session": "$freshSession", "status": 200,
+      "expect": {"username": "$username", "role": "administrator", "setupComplete": true, "discoverySources": ["processes"]}
+    },
+    {
+      "name": "logout revokes the restored session",
+      "method": "POST", "path": "/api/v1/auth/logout", "session": "$freshSession", "body": {},
+      "status": 204, "clearsSession": true
+    },
+    {
+      "name": "revoked session is rejected",
+      "path": "/api/v1/auth/session", "session": "$freshSession", "status": 401, "error": "unauthenticated"
+    }
+  ],
+  "legacy": [
+    {"name": "upgraded data requires no bootstrap", "path": "/api/v1/setup", "status": 200, "expect": {"required": false}},
+    {
+      "name": "an expired preexisting session is rejected",
+      "path": "/api/v1/auth/session", "session": "$expiredSession", "status": 401, "error": "unauthenticated"
+    },
+    {
+      "name": "a preexisting SHA-256 session resolves after migration",
+      "path": "/api/v1/auth/session", "session": "$legacySession", "status": 200,
+      "expect": {"username": "$username", "role": "administrator", "setupComplete": true, "discoverySources": null}
+    },
+    {
+      "name": "a preexisting Argon2id hash authenticates",
+      "method": "POST", "path": "/api/v1/auth/login",
+      "body": {"username": "$username", "password": "$password"},
+      "status": 200, "expect": {"username": "$username"}, "captureSession": "upgradedLogin"
+    }
+  ],
+  "viewer": [
+    {
+      "name": "the stored viewer role has read permissions",
+      "path": "/api/v1/auth/session", "session": "$legacySession", "status": 200,
+      "expect": {
+        "username": "$username", "role": "viewer", "setupComplete": true, "discoverySources": null,
+        "permissions": ["session:read", "session:revoke", "server:read"]
+      }
+    },
+    {
+      "name": "viewer can read the host",
+      "path": "/api/v1/server", "session": "$legacySession", "status": 200,
+      "expect": {"listenAddress": "$address"}
+    },
+    {
+      "name": "invalid process pagination has a stable error",
+      "path": "/api/v1/server/processes?limit=0", "session": "$legacySession",
+      "status": 400, "error": "invalid_pagination"
+    },
+    {
+      "name": "viewer cannot save setup preferences",
+      "method": "POST", "path": "/api/v1/setup/complete", "session": "$legacySession",
+      "body": {"discoverySources": []}, "status": 403, "error": "permission_denied"
+    }
+  ]
+}

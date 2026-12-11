@@ -20,4 +20,4 @@ jobs:
       - run: make check race
       - run: make generate && git diff --exit-code -- implementations/go/internal/database/queries
       - run: npm --prefix frontend exec -- playwright install --with-deps chromium
-      - run: make test-e2e release
+      - run: make test-e2e test-compatibility release

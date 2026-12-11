@@ -21,10 +21,13 @@ async function request<T>(path: string, data?: object, signal?: AbortSignal) {
 
 type Credentials = { username: string; password: string }
 type Identity = { username: string }
+export type DiscoverySource = 'processes' | 'listeners' | 'services'
 export type Session = Identity & {
   role: 'administrator' | 'viewer'
   permissions: Array<'session:read' | 'session:revoke' | 'password:change' | 'server:read' | 'setup:complete'>
   setupComplete: boolean
+  discoverySources: DiscoverySource[] | null
+  availableDiscoverySources: DiscoverySource[]
 }
 type Usage = { percent: number; usedBytes: number; totalBytes: number }
 export type NetworkInterface = {
@@ -55,7 +58,7 @@ export const api = {
   setupStatus: () => request<{ required: boolean }>('/setup'),
   validateSetupToken: (token: string) => request<void>('/setup/validate-token', { token }),
   setup: (body: Credentials & { token: string }) => request<{ required: false }>('/setup/administrator', body),
-  completeSetup: () => request<void>('/setup/complete', {}),
+  completeSetup: (discoverySources?: DiscoverySource[]) => request<void>('/setup/complete', { discoverySources }),
   login: (body: Credentials) => request<Identity>('/auth/login', body),
   logout: () => request<void>('/auth/logout', {}),
   changePassword: (body: { currentPassword: string; newPassword: string }) => request<void>('/auth/password', body),

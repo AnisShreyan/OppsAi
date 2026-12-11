@@ -368,27 +368,41 @@ func TestSetupWizardVerificationAndCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := request("GET", "/auth/session", "", session)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"setupComplete":false`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"setupComplete":false`) ||
+		!strings.Contains(w.Body.String(), `"discoverySources":null`) ||
+		!strings.Contains(w.Body.String(), `"availableDiscoverySources":[`) {
 		t.Fatalf("new account session returned %d: %s", w.Code, w.Body)
 	}
 	if _, err := db.ExecContext(ctx, "UPDATE administrators SET role = 'viewer'"); err != nil {
 		t.Fatal(err)
 	}
-	if w := request("POST", completePath, "{}", session); w.Code != 403 {
+	if w := request("POST", completePath, `{"discoverySources":[]}`, session); w.Code != 403 {
 		t.Fatalf("viewer setup completion returned %d", w.Code)
 	}
-	if err := service.CompleteSetup(ctx, session, auth.Administrator); !errors.Is(err, auth.ErrInvalidSession) {
+	if err := service.CompleteSetup(ctx, session, auth.Administrator, []string{}); !errors.Is(err, auth.ErrInvalidSession) {
 		t.Fatalf("setup completion using a stale role returned %v", err)
 	}
 	if _, err := db.ExecContext(ctx, "UPDATE administrators SET role = 'administrator'"); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if w := request("POST", completePath, "{}", session); w.Code != 204 {
-			t.Fatalf("administrator setup completion returned %d: %s", w.Code, w.Body)
+	for _, body := range []string{`{"discoverySources":["projects"]}`, `{"discoverySources":["processes","processes"]}`} {
+		if w := request("POST", completePath, body, session); w.Code != 400 ||
+			!strings.Contains(w.Body.String(), `"invalid_discovery_sources"`) {
+			t.Fatalf("invalid discovery choice returned %d: %s", w.Code, w.Body)
 		}
 	}
-	if w := request("GET", "/auth/session", "", session); w.Code != 200 || !strings.Contains(w.Body.String(), `"setupComplete":true`) {
+	if w := request("GET", "/auth/session", "", session); !strings.Contains(w.Body.String(), `"setupComplete":false`) ||
+		!strings.Contains(w.Body.String(), `"discoverySources":null`) {
+		t.Fatalf("rejected requests changed setup: %s", w.Body)
+	}
+	if w := request("POST", completePath, `{"discoverySources":[]}`, session); w.Code != 204 {
+		t.Fatalf("administrator setup completion returned %d: %s", w.Code, w.Body)
+	}
+	if w := request("POST", completePath, "", session); w.Code != 204 {
+		t.Fatalf("bodyless completion retry returned %d: %s", w.Code, w.Body)
+	}
+	if w := request("GET", "/auth/session", "", session); w.Code != 200 || !strings.Contains(w.Body.String(), `"setupComplete":true`) ||
+		!strings.Contains(w.Body.String(), `"discoverySources":[]`) {
 		t.Fatalf("completed session returned %d: %s", w.Code, w.Body)
 	}
 }

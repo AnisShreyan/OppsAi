@@ -7,6 +7,7 @@ package queries
 
 import (
 	"context"
+	"database/sql"
 )
 
 const administratorPasswordHash = `-- name: AdministratorPasswordHash :one
@@ -69,22 +70,24 @@ func (q *Queries) CheckSetupToken(ctx context.Context, arg CheckSetupTokenParams
 }
 
 const completeSetup = `-- name: CompleteSetup :execrows
-UPDATE administrators SET setup_complete = 1
-WHERE id = 1 AND role = ?1
+UPDATE administrators SET setup_complete = 1,
+  discovery_sources = CASE WHEN setup_complete = 0 THEN CAST(?1 AS TEXT) ELSE discovery_sources END
+WHERE id = 1 AND role = ?2
 AND EXISTS (
   SELECT 1 FROM sessions
-  WHERE administrator_id = administrators.id AND digest = ?2
+  WHERE administrator_id = administrators.id AND digest = ?3
   AND expires_at > unixepoch()
 )
 `
 
 type CompleteSetupParams struct {
-	Role   string
-	Digest []byte
+	DiscoverySources sql.NullString
+	Role             string
+	Digest           []byte
 }
 
 func (q *Queries) CompleteSetup(ctx context.Context, arg CompleteSetupParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, completeSetup, arg.Role, arg.Digest)
+	result, err := q.db.ExecContext(ctx, completeSetup, arg.DiscoverySources, arg.Role, arg.Digest)
 	if err != nil {
 		return 0, err
 	}
@@ -216,7 +219,7 @@ func (q *Queries) SessionPasswordHash(ctx context.Context, arg SessionPasswordHa
 }
 
 const sessionPrincipal = `-- name: SessionPrincipal :one
-SELECT administrators.username, administrators.role, administrators.setup_complete FROM sessions
+SELECT administrators.username, administrators.role, administrators.setup_complete, administrators.discovery_sources FROM sessions
 JOIN administrators ON administrators.id = sessions.administrator_id
 WHERE sessions.digest = ? AND sessions.expires_at > ?
 `
@@ -227,15 +230,21 @@ type SessionPrincipalParams struct {
 }
 
 type SessionPrincipalRow struct {
-	Username      string
-	Role          string
-	SetupComplete int64
+	Username         string
+	Role             string
+	SetupComplete    int64
+	DiscoverySources sql.NullString
 }
 
 func (q *Queries) SessionPrincipal(ctx context.Context, arg SessionPrincipalParams) (SessionPrincipalRow, error) {
 	row := q.db.QueryRowContext(ctx, sessionPrincipal, arg.Digest, arg.ExpiresAt)
 	var i SessionPrincipalRow
-	err := row.Scan(&i.Username, &i.Role, &i.SetupComplete)
+	err := row.Scan(
+		&i.Username,
+		&i.Role,
+		&i.SetupComplete,
+		&i.DiscoverySources,
+	)
 	return i, err
 }
 

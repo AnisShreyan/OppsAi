@@ -657,7 +657,7 @@
     "/api/v1/setup/complete": {
       "post": {
         "operationId": "completeSetup",
-        "summary": "Mark the signed-in local installation review complete.",
+        "summary": "Complete the signed-in review and save optional dashboard discovery preferences.",
         "security": [
           {
             "session": []
@@ -666,13 +666,31 @@
         "x-required-permission": "setup:complete",
         "responses": {
           "204": {
-            "description": "Setup review is complete, including when previously completed.",
+            "description": "Setup review and discovery selection are saved. Repeats leave the saved selection in place.",
             "headers": {
               "X-Request-ID": {
                 "schema": {
                   "type": "string"
                 },
                 "description": "Server-generated request identifier."
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON, repeated discovery source, or unsupported discovery source.",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Server-generated request identifier."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           },
@@ -730,6 +748,24 @@
               }
             }
           },
+          "415": {
+            "description": "A request with a body must use application/json.",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Server-generated request identifier."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unexpected error.",
             "headers": {
@@ -744,6 +780,30 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "discoverySources": {
+                    "description": "Dashboard inventory selection. Null uses the defaults and an empty array hides all optional inventories.",
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/DiscoverySources"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -2131,7 +2191,9 @@
           "username",
           "role",
           "permissions",
-          "setupComplete"
+          "setupComplete",
+          "discoverySources",
+          "availableDiscoverySources"
         ],
         "properties": {
           "username": {
@@ -2160,6 +2222,21 @@
           },
           "setupComplete": {
             "type": "boolean"
+          },
+          "discoverySources": {
+            "description": "Dashboard inventory selection. Null uses the defaults and an empty array hides all optional inventories.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiscoverySources"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "availableDiscoverySources": {
+            "$ref": "#/components/schemas/DiscoverySources",
+            "description": "Local discovery sources supported on the current host."
           }
         }
       },
@@ -2581,6 +2658,19 @@
             }
           }
         ]
+      },
+      "DiscoverySources": {
+        "type": "array",
+        "uniqueItems": true,
+        "maxItems": 3,
+        "items": {
+          "type": "string",
+          "enum": [
+            "processes",
+            "listeners",
+            "services"
+          ]
+        }
       }
     }
   }

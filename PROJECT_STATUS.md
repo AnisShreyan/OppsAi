@@ -24,12 +24,13 @@ Opps AI is a self-hosted infrastructure control plane. The Go foundation runs as
 - [x] HOST-005 — Added a read-only inventory of local TCP listening sockets under `server:read`.
 - [x] HOST-006 — Added read-only discovery of loaded and installed systemd services under `server:read`.
 - [x] HOST-007 — Added read-only systemd service details under `server:read` with unit states and available process and resource counters.
+- [x] INTEGRATION-001 — Added a skippable AI step and saved dashboard discovery choices for supported local inventories during first-run setup.
 - [x] RELEASE-001 — Verified locally signed installation, update, removal, and recovery on Ubuntu 24.04 LTS AMD64 and ARM64 guests.
+- [x] RUNTIME-001 — Defined shared runtime compatibility fixtures and verified them against the Go reference executable.
 
 ## Pending and blocked
 
-- [ ] INTEGRATION-001 — Add configurable AI and discovery steps when their integrations are available.
-- [ ] RUNTIME-001 — Define and verify Rust compatibility fixtures before runtime selection or migration.
+- [ ] P21-011 — Verify both implementations against the shared fixtures, including exchanging backups and rehearsing recovery. Requires an independent Rust executable.
 
 ## Technical debt, known issues, and security
 
@@ -43,13 +44,14 @@ Credential throttling is in-process. Expired sessions are rejected immediately a
 | Go dependencies and generated queries | `go mod verify` and `sqlc diff` passed. |
 | `make check` | Go packages, vet and formatting, Svelte strict type checking, 2 Vitest tests, 16 API operations and 3 configuration keys passed. |
 | `make race` | Passed for API, authentication, config, database, and server packages. |
-| `make test-e2e` | Embedded Chromium flow passed. Covers first-run setup, host inventories, Linux service inventory and detail fixtures, password changes, and sign-out. |
+| `make test-e2e` | Both embedded Chromium flows passed. Covers first-run defaults and custom discovery choices, host inventories, Linux service fixtures, password changes, and sign-out. |
+| `make test-compatibility` | Passed against the Go executable. Verified eight configuration cases, the HTTP setup and cookie contracts, legacy migration 2 through 5, synthetic Argon2id and SHA-256 vectors, viewer permissions, and isolated SQLite backup restore with a live session and discovery preferences. |
 | GitHub Actions | The hosted `Check` workflow passed on published `main` commit `dd317f8`. Setup, Go and frontend checks, race tests, generated SQL verification, Chromium end-to-end tests, and Linux release builds all passed. [Workflow run](https://github.com/AnisShreyan/OppsAi/actions/runs/48826603843) |
 | Browser password change | Go tests passed for origin and session checks, wrong and invalid credentials, rollback after failed session deletion, and stale hash and session checks. Chromium confirmed revocation across two sessions, rejection of the old password, and sign-in with the new one. |
 | Password reset | Go integration coverage passed for transaction rollback, invalid passwords, concurrent login, and stale-hash rejection. A macOS terminal smoke test verified hidden input, cancellation, terminal restoration, session revocation, and sign-in with the replacement password on a running server. |
 | Authentication audit | Go tests verified restart persistence, fixed event fields, rollback when an audit insert fails, and migration from an existing SQLite schema with active identity data. Verified the documented read-only SQLite query against an event from the setup command. |
 | Phase 02 permissions | Go tests verified authorization after a role change on an existing session, viewer access to reads and logout, denied password changes, stale-role write rejection, and an upgrade preserving identity, sessions, and audit history. |
-| First-run wizard | Go tests verified non-consuming token checks, rejection of used tokens, administrator-only idempotent completion, and migration of existing accounts with setup already complete. Chromium verified sign-in, server and security review, skipping integrations, and dashboard access after completion and reload. |
+| First-run wizard | Go tests verified token checks, administrator-only completion, rejection of unsupported and repeated discovery sources, preservation of the first selection on retry, and defaults for upgraded accounts. Chromium verified skipping AI, using discovery defaults, and saving a custom inventory selection that survived reload. AI providers and automatic project discovery remain pending. |
 | Host snapshot | Go tests verified valid load readings, index-ordered interfaces, a local loopback address, and cancellation handling. Chromium verified live load and IP display, an unavailable load reading, and an empty interface list. Runtime checks ran on macOS. |
 | Process inventory | Go tests verified authentication, pagination, state and resource parsing, unavailable values, and cancellation. Chromium verified a live server process row through a viewer session and the inventory layout at 375 px. Runtime checks ran on macOS. |
 | Listening socket inventory | Go tests verified authentication, read-only methods, cancellation, and Linux and macOS parsing with established connections filtered out. Chromium verified that opening and closing a temporary TCP listener updated the inventory through a viewer session. Live checks ran on macOS. |
@@ -92,8 +94,8 @@ No environment overrides are required for default startup. Optional settings are
 
 ## Next task
 
-**INTEGRATION-001** — Add configurable AI and discovery steps as their integrations become available.
+**P21-011** — Cross-runtime parity and migration validation require a Rust executable. The shared fixture suite is ready for that validation.
 
 ## Last development session
 
-2026-12-11. Pushed the Linux systemd and signed release changes to `origin/main` as `dd317f8`. The hosted `Check` workflow passed. The signed lifecycle was also verified in disposable Ubuntu 24.04 LTS AMD64 and ARM64 guests. Production signing key custody, artifact hosting, and testing the broader distribution matrix remain pending. [Workflow run](https://github.com/AnisShreyan/OppsAi/actions/runs/48826603843)
+2026-12-11. Added runtime v1 compatibility fixtures and a black-box test target. The Go reference passed `make test-compatibility`, `make check`, `make race`, and both Chromium tests. Linux AMD64 and ARM64 release artifacts passed checksum verification.

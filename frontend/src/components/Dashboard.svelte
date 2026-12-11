@@ -11,11 +11,12 @@
   import ListeningSockets from './ListeningSockets.svelte'
   import ServiceInventory from './ServiceInventory.svelte'
   import Button from './ui/Button.svelte'
-  import { api, APIError, type Host } from '$lib/api'
+  import { api, APIError, type DiscoverySource, type Host } from '$lib/api'
   import { formatBytes, formatPlatform, formatUptime } from '$lib/format'
 
-  let { username, canChangePassword, theme, toggleTheme, onLogout }: {
-    username: string; canChangePassword: boolean; theme: string; toggleTheme: () => void; onLogout: (notice?: string) => void
+  let { username, canChangePassword, discoverySources, theme, toggleTheme, onLogout }: {
+    username: string; canChangePassword: boolean; discoverySources: DiscoverySource[] | null;
+    theme: string; toggleTheme: () => void; onLogout: (notice?: string) => void
   } = $props()
 
   const sections = [
@@ -163,9 +164,15 @@
           </dl>
         </section>
       </div>
-      <ProcessInventory {onLogout} />
-      <ListeningSockets {onLogout} />
-      <ServiceInventory {onLogout} />
+      {#if discoverySources == null || discoverySources.includes('processes')}
+        <ProcessInventory {onLogout} />
+      {/if}
+      {#if discoverySources == null || discoverySources.includes('listeners')}
+        <ListeningSockets {onLogout} />
+      {/if}
+      {#if discoverySources == null || discoverySources.includes('services')}
+        <ServiceInventory {onLogout} />
+      {/if}
       <NetworkInterfaces interfaces={host?.networkInterfaces} loading={pending && !host} />
     </main>
   </div>

@@ -4,9 +4,24 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"runtime"
 	"time"
 )
+
+func AvailableDiscoverySources() []string {
+	sources := []string{}
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		sources = append(sources, "processes", "listeners")
+	}
+	if runtime.GOOS == "linux" {
+		if manager, err := os.Stat("/run/systemd/system"); err == nil && manager.IsDir() {
+			sources = append(sources, "services")
+		}
+	}
+	return sources
+}
 
 const (
 	localInventoryTimeout = 3 * time.Second

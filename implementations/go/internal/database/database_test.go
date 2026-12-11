@@ -94,9 +94,10 @@ func TestIdentityUpgradePreservesExistingSessionsAndGrantsAdministratorRole(t *t
 	reopened := openForTest(t, dir)
 	var username, hash, role string
 	var setupComplete int
-	if err := reopened.QueryRowContext(ctx, `SELECT username, password_hash, role, setup_complete FROM administrators
-		JOIN sessions ON administrator_id = administrators.id WHERE digest = zeroblob(32)`).Scan(&username, &hash, &role, &setupComplete); err != nil ||
-		username != "test-admin" || hash != "test-hash" || role != "administrator" || setupComplete != 1 {
+	var discoverySources sql.NullString
+	if err := reopened.QueryRowContext(ctx, `SELECT username, password_hash, role, setup_complete, discovery_sources FROM administrators
+		JOIN sessions ON administrator_id = administrators.id WHERE digest = zeroblob(32)`).Scan(&username, &hash, &role, &setupComplete, &discoverySources); err != nil ||
+		username != "test-admin" || hash != "test-hash" || role != "administrator" || setupComplete != 1 || discoverySources.Valid {
 		t.Fatalf("existing identity, session, or administrator privileges were not preserved: %v", err)
 	}
 	var count int

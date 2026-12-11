@@ -3,7 +3,7 @@ GO_DIR := implementations/go
 GO_MIGRATIONS := $(GO_DIR)/internal/database/migrations
 SQLC := github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 
-.PHONY: setup dev dev-backend dev-frontend setup-token build test lint check race benchmark release generate migrations test-e2e
+.PHONY: setup dev dev-backend dev-frontend setup-token build test lint check race benchmark release generate migrations test-e2e test-compatibility
 
 setup:
 	npm --prefix frontend ci
@@ -47,6 +47,9 @@ race: migrations
 
 test-e2e: build
 	npm --prefix frontend run test:e2e
+
+test-compatibility: build
+	python3 scripts/check-runtime-compatibility.py dist/opps
 
 benchmark: migrations
 	./scripts/benchmark.sh

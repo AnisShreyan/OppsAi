@@ -17,9 +17,10 @@ const (
 )
 
 type Principal struct {
-	Username      string
-	Role          Role
-	SetupComplete bool
+	Username         string
+	Role             Role
+	SetupComplete    bool
+	DiscoverySources []string
 }
 
 func (r Role) Permissions() []Permission {

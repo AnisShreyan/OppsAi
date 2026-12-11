@@ -26,3 +26,5 @@ Authentication mutations commit with their audit event in the private SQLite dat
 The singleton account has a persisted `administrator` or `viewer` role. Existing accounts keep administrator privileges after migration. Each authenticated request checks a specific permission against the current stored role. Browser password changes also compare that role in the write transaction. The local service account retains authority for CLI recovery.
 
 First-run identity creation and setup review have separate completion states. Token validation leaves the token usable until administrator creation. The review uses an administrator session for host information and security details, and the completion write checks that session and role. Upgraded accounts retain direct dashboard access.
+
+Local discovery choices control which optional inventory panels the dashboard displays. The completion statement saves them only when transitioning setup from pending to complete. A skipped selection or an existing account uses the dashboard defaults. API inventory access is governed by `server:read`. AI provider setup stays skippable until a provider module is available.

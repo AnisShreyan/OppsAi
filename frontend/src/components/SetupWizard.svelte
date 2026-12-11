@@ -3,7 +3,7 @@
   import { ArrowRight, Check, KeyRound } from '@lucide/svelte'
   import AccessLayout from './AccessLayout.svelte'
   import Button from './ui/Button.svelte'
-  import { api, APIError, type Host, type Session } from '$lib/api'
+  import { api, APIError, type DiscoverySource, type Host, type Session } from '$lib/api'
   import { formatPlatform } from '$lib/format'
 
   let { session, theme, toggleTheme, onSignIn, onOpenDashboard }: {
@@ -15,9 +15,10 @@
     welcome: { number: 1, title: 'Welcome to Opps AI' },
     administrator: { number: 2, title: 'Create your administrator' },
     server: { number: 3, title: 'Review your server' },
-    integrations: { number: 4, title: 'Optional integrations' },
-    security: { number: 5, title: 'Review security and access' },
-    complete: { number: 6, title: 'Setup complete' },
+    ai: { number: 4, title: 'AI provider' },
+    discovery: { number: 5, title: 'Local discovery' },
+    security: { number: 6, title: 'Review security and access' },
+    complete: { number: 7, title: 'Setup complete' },
   } as const
   const permissionLabels: Record<Session['permissions'][number], string> = {
     'session:read': 'View the current session',
@@ -25,6 +26,9 @@
     'password:change': 'Change the account password',
     'server:read': 'Read local server information',
     'setup:complete': 'Finish initial setup',
+  }
+  const discoveryLabels: Record<DiscoverySource, string> = {
+    processes: 'Processes', listeners: 'Listening sockets', services: 'Linux services',
   }
 
   type Step = keyof typeof steps
@@ -40,6 +44,8 @@
   let host = $state<Host>()
   let hostError = $state('')
   let loadingHost = $state(false)
+  let discoverySelection = $state<DiscoverySource[]>([])
+  let useDiscoverySelection = $state(false)
 
   function go(next: Step) {
     error = ''
@@ -131,7 +137,7 @@
     pending = true
     error = ''
     try {
-      await api.completeSetup()
+      await api.completeSetup(useDiscoverySelection ? discoverySelection : undefined)
       go('complete')
     } catch (cause) {
       if (!signedOut(cause)) {
@@ -142,12 +148,17 @@
     }
   }
 
-  onMount(() => { if (session) void loadHost() })
+  onMount(() => {
+    if (session) {
+      discoverySelection = [...session.availableDiscoverySources]
+      void loadHost()
+    }
+  })
 </script>
 
 <AccessLayout {theme} {toggleTheme}>
   <section class="access-card setup-card" aria-labelledby="setup-title">
-    <p class="eyebrow"><KeyRound size={14} aria-hidden="true" /> Setup · Step {steps[current].number} of 6</p>
+    <p class="eyebrow"><KeyRound size={14} aria-hidden="true" /> Setup · Step {steps[current].number} of 7</p>
     <h1 id="setup-title" bind:this={heading} tabindex="-1">{steps[current].title}</h1>
     {#if current === 'welcome'}
       <p class="muted">On the host, run <code>opps setup</code> with the server's data directory. Enter the token it prints within 15 minutes.</p>
@@ -185,15 +196,31 @@
         </dl>
       {/if}
       <p class="setup-note muted">Set the listener and data directory on the host with <code>OPPS_ADDR</code> and <code>OPPS_DATA_DIR</code>.</p>
-      <div class="setup-actions"><Button variant="primary" onclick={() => go('integrations')}>Continue</Button></div>
-    {:else if current === 'integrations'}
-      <dl class="setup-details">
-        <div><dt>AI provider</dt><dd>Unavailable in this build</dd></div>
-        <div><dt>Project discovery</dt><dd>Unavailable in this build</dd></div>
-      </dl>
+      <div class="setup-actions"><Button variant="primary" onclick={() => go('ai')}>Continue</Button></div>
+    {:else if current === 'ai'}
+      <p class="muted">AI providers are unavailable in this build. You can finish setup without an AI connection.</p>
       <div class="setup-actions">
         <Button onclick={() => go('server')}>Back</Button>
-        <Button variant="primary" onclick={() => go('security')}>Skip optional integrations</Button>
+        <Button variant="primary" onclick={() => go('discovery')}>Continue without AI</Button>
+      </div>
+    {:else if current === 'discovery' && session}
+      {#if session.availableDiscoverySources.length}
+        <fieldset class="discovery-options">
+          <legend>Inventories to show on the dashboard</legend>
+          {#each session.availableDiscoverySources as source (source)}
+            <label><input type="checkbox" value={source} bind:group={discoverySelection} /> {discoveryLabels[source]}</label>
+          {/each}
+        </fieldset>
+      {:else}
+        <p class="muted">Local discovery options are unavailable on this host.</p>
+      {/if}
+      <div class="setup-actions">
+        <Button onclick={() => go('ai')}>Back</Button>
+        <Button variant={session.availableDiscoverySources.length ? 'secondary' : 'primary'}
+          onclick={() => { useDiscoverySelection = false; go('security') }}>Use defaults</Button>
+        {#if session.availableDiscoverySources.length}
+          <Button variant="primary" onclick={() => { useDiscoverySelection = true; go('security') }}>Use selection</Button>
+        {/if}
       </div>
     {:else if current === 'security' && session}
       <dl class="setup-details">
@@ -210,7 +237,7 @@
       </ul>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="setup-actions">
-        <Button disabled={pending} onclick={() => go('integrations')}>Back</Button>
+        <Button disabled={pending} onclick={() => go('discovery')}>Back</Button>
         <Button variant="primary" onclick={finish} disabled={pending}>{pending ? 'Finishing…' : 'Finish setup'}</Button>
       </div>
     {:else if current === 'complete'}

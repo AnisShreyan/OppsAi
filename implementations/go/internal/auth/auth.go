@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -114,12 +115,20 @@ func (s *Service) CreateAdministrator(ctx context.Context, token, username, pass
 	})
 }
 
-func (s *Service) CompleteSetup(ctx context.Context, token string, role Role) error {
+func (s *Service) CompleteSetup(ctx context.Context, token string, role Role, discoverySources []string) error {
 	if !role.Allows(FinishSetup) {
 		return ErrPermissionDenied
 	}
+	var discovery sql.NullString
+	if discoverySources != nil {
+		encoded, err := json.Marshal(discoverySources)
+		if err != nil {
+			return err
+		}
+		discovery = sql.NullString{String: string(encoded), Valid: true}
+	}
 	rows, err := s.store.CompleteSetup(ctx, queries.CompleteSetupParams{
-		Role: string(role), Digest: digest(token),
+		Role: string(role), Digest: digest(token), DiscoverySources: discovery,
 	})
 	if err != nil {
 		return err
@@ -238,7 +247,16 @@ func (s *Service) Session(ctx context.Context, token string) (Principal, error) 
 	if errors.Is(err, sql.ErrNoRows) {
 		return Principal{}, ErrInvalidSession
 	}
-	return Principal{Username: row.Username, Role: Role(row.Role), SetupComplete: row.SetupComplete == 1}, err
+	if err != nil {
+		return Principal{}, err
+	}
+	principal := Principal{Username: row.Username, Role: Role(row.Role), SetupComplete: row.SetupComplete == 1}
+	if row.DiscoverySources.Valid {
+		if err := json.Unmarshal([]byte(row.DiscoverySources.String), &principal.DiscoverySources); err != nil {
+			return Principal{}, fmt.Errorf("read discovery preferences: %w", err)
+		}
+	}
+	return principal, nil
 }
 
 func (s *Service) Logout(ctx context.Context, token string) error {

@@ -50,12 +50,6 @@
     show('login')
   }
 
-  function openDashboard() {
-    if (!session) return
-    session = { ...session, setupComplete: true }
-    show('overview')
-  }
-
   function toggleTheme() {
     theme = theme === 'dark' ? 'light' : 'dark'
     localStorage.setItem('opps-theme', theme)
@@ -74,7 +68,7 @@
 <svelte:window onpopstate={load} />
 
 {#if page === 'setup'}
-  <SetupWizard {session} {theme} {toggleTheme} onSignIn={signIn} onOpenDashboard={openDashboard} />
+  <SetupWizard {session} {theme} {toggleTheme} onSignIn={signIn} onOpenDashboard={load} />
 {:else if page === 'login'}
   <Access {theme} {toggleTheme} {notice} onLogin={load} />
 {:else if page === 'overview' && session}
@@ -82,7 +76,7 @@
     <div class="access-main"><p role="status">Loading overview…</p></div>
   {:then { default: Dashboard }}
     <Dashboard username={session.username} canChangePassword={session.permissions.includes('password:change')}
-      {theme} {toggleTheme} onLogout={(message = '') => { signIn(message) }} />
+      discoverySources={session.discoverySources} {theme} {toggleTheme} onLogout={(message = '') => { signIn(message) }} />
   {:catch}
     <main class="access-main">
       <section class="access-card">

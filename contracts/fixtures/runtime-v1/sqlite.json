@@ -1,0 +1,29 @@
+{
+  "legacyVersion": 2,
+  "targetVersion": 5,
+  "setupTokenLifetimeSeconds": 900,
+  "username": "runtime-fixture",
+  "password": "disposable-runtime-fixture-password",
+  "passwordHash": "$argon2id$v=19$m=19456,t=2,p=1$b3Bwcy1maXh0dXJlLXYxIQ$6fAheAJimeD3yZzdY+BkSmyiD7ixBUm8WBq+Y5pTFVM",
+  "sessions": [
+    {
+      "variable": "legacySession",
+      "token": "runtime-v1-fixture-live-session-token",
+      "sha256": "7c997afea2d2ee341a887d97339b1f952d1e705a93d1ad75b60fe20676c009c1",
+      "expiresInSeconds": 43200
+    },
+    {
+      "variable": "expiredSession",
+      "token": "runtime-v1-fixture-expired-session-token",
+      "sha256": "64dcf39250414d61635320c6191a8a13478dc2a91e15908cb47ca8bf2cb2a137",
+      "expiresInSeconds": -60
+    }
+  ],
+  "audit": [1, 1700000000, "login", "succeeded", null],
+  "bootstrapAudit": [
+    ["setup_token_issue", "succeeded", null],
+    ["administrator_setup", "succeeded", null],
+    ["administrator_setup", "denied", "invalid_credentials"],
+    ["login", "succeeded", null]
+  ]
+}

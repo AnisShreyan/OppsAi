@@ -13,7 +13,7 @@ make setup
 make dev
 ```
 
-In a separate terminal at the repository root, run `make setup-token`. Open the development dashboard, validate the printed token, and create an administrator. Sign in to review the local server and account permissions, skip the optional integrations, and finish setup. Keep the token private. It expires after 15 minutes. [Development dashboard](http://127.0.0.1:5173) · [API health](http://127.0.0.1:8080/api/v1/health)
+In a separate terminal at the repository root, run `make setup-token`. Open the development dashboard, validate the printed token, and create an administrator. Sign in to review the local server, continue past the unavailable AI provider, and choose which supported local inventories appear on the dashboard or use the defaults. Review account permissions and finish setup to save your choices. Keep the token private. It expires after 15 minutes. [Development dashboard](http://127.0.0.1:5173) · [API health](http://127.0.0.1:8080/api/v1/health)
 
 ## Build and run the embedded dashboard
 
