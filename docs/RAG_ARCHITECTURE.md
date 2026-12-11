@@ -1,0 +1,3 @@
+# Knowledge retrieval
+
+Start with project-scoped SQLite FTS5 indexes for repository text and selected documentation. Define allowed paths and retention before indexing. Chunk bounded inputs, exclude secrets and binaries, hash to detect changes, and remove stale chunks. Enforce project scope before ranking and before returning any excerpt. Treat retrieved material as untrusted data. Add incident and deployment sources once they have stable contracts. Evaluate recall, relevance, latency, and exclusion with a fixture corpus before introducing embeddings or vector indexes. [SQLite FTS5](https://www.sqlite.org/fts5.html)
