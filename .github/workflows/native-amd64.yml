@@ -1,0 +1,33 @@
+name: Native AMD64 acceptance
+on:
+  push:
+    branches: [codex/native-amd64-acceptance]
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run signed fixture on native systemd
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -sm
+          uname -m | grep -Fx x86_64
+          printf '%s\n' "$RUNNER_ARCH" | grep -Fx X64
+          grep -Fx systemd /proc/1/comm
+          sudo -n true
+          cat acceptance-parts/part-* > acceptance.tar
+          printf '%s  %s\n' '0bacad8fe1f3f158ded34ddfa524663abb9fbbc08624a6ae4d002832f16ad6cd' acceptance.tar | sha256sum -c -
+          mkdir "$RUNNER_TEMP/oppsai-acceptance"
+          tar -xf acceptance.tar -C "$RUNNER_TEMP/oppsai-acceptance"
+          cd "$RUNNER_TEMP/oppsai-acceptance"
+          (cd fixture && openssl dgst -sha256 -verify signing.pub -signature checksums.txt.sig checksums.txt && sha256sum -c checksums.txt)
+          sudo -n env OPPSAI_DISPOSABLE_TEST=1 python3 linux-smoke.py fixture
+      - name: Inspect service failures
+        if: failure()
+        run: sudo -n journalctl -u oppsai.service -u oppsai-agent.service --no-pager -n 100
