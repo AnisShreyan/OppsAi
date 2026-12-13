@@ -118,6 +118,9 @@ func (h Handler) operate(ctx context.Context, id, folder, action string) (result
 		if err := validateRelease(filepath.Join(releases, current.Previous)); err != nil {
 			return state{}, err
 		}
+		if err := ctx.Err(); err != nil {
+			return state{}, err
+		}
 		next := state{Active: current.Previous, Previous: current.Active}
 		return next, saveState(project, next)
 	}

@@ -68,3 +68,7 @@ Import a static project with an `index.html`, open its Deployment tab, and publi
 ## Monitor an existing application
 
 Open a registered project's Health tab and set its listening port and a plain HTTP path such as `/healthz`. The application must be reachable at `127.0.0.1` on the VPS. OppsAi checks every 30 seconds. Two consecutive failures create an incident and a successful response resolves it.
+
+## Managed workloads and project domains
+
+The installer leaves both capabilities off until they are configured. Use the [Track D integration guide](tracks/D-projects.md) to provision the dedicated rootless Podman account and the optional Caddy project server. The dashboard reports these capabilities after checking their backends.

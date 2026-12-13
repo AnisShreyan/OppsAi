@@ -31,18 +31,24 @@ type Project struct {
 }
 
 type Handler struct {
-	DB            *sql.DB
-	Workspace     string
-	PrivateDir    string
-	DeployEnabled bool
-	Audit         audit.Store
+	DB                 *sql.DB
+	Workspace          string
+	PrivateDir         string
+	DeployEnabled      bool
+	WorkloadsAvailable func(context.Context) bool
+	DomainsAvailable   func(context.Context) bool
+	Audit              audit.Store
 }
 
 func (h Handler) Routes(router chi.Router) {
 	router.Get("/projects", h.list)
 	router.Get("/projects/discover", h.discover)
-	router.Get("/projects/capabilities", func(w http.ResponseWriter, _ *http.Request) {
-		api.JSON(w, http.StatusOK, map[string]bool{"empty": true, "import": true, "clone": h.canClone(), "deploy": h.DeployEnabled, "domains": false})
+	router.Get("/projects/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		api.JSON(w, http.StatusOK, map[string]bool{
+			"empty": true, "import": true, "clone": h.canClone(), "deploy": h.DeployEnabled,
+			"workloads": h.WorkloadsAvailable != nil && h.WorkloadsAvailable(r.Context()),
+			"domains":   h.DomainsAvailable != nil && h.DomainsAvailable(r.Context()),
+		})
 	})
 	router.Post("/projects", h.create)
 	router.Get("/projects/{id}", h.get)
@@ -139,8 +145,8 @@ func (h Handler) discover(w http.ResponseWriter, r *http.Request) {
 
 func detectRuntime(root *os.Root) string {
 	markers := []struct{ file, runtime string }{
-		{"compose.yaml", "docker"}, {"compose.yml", "docker"}, {"docker-compose.yml", "docker"}, {"Dockerfile", "docker"},
-		{"package.json", "node"}, {"go.mod", "go"}, {"pyproject.toml", "python"}, {"requirements.txt", "python"},
+		{"compose.yaml", "docker"}, {"compose.yml", "docker"}, {"docker-compose.yml", "docker"}, {"docker-compose.yaml", "docker"}, {"Dockerfile", "docker"},
+		{"package.json", "node"}, {"go.mod", "go"}, {"pyproject.toml", "python"}, {"requirements.txt", "python"}, {"Pipfile", "python"}, {"app.py", "python"},
 		{"Cargo.toml", "rust"}, {"composer.json", "php"}, {"index.php", "php"}, {"index.html", "static"},
 	}
 	for _, marker := range markers {

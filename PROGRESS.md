@@ -1,5 +1,42 @@
 # Verification and progress
 
+## Track D native Linux AMD64 acceptance · 2026-12-14
+
+- Built the Track D fixture with `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-d-native-amd64-fixture amd64`. OpenSSL verified the manifest signature, `sha256sum -c checksums.txt` verified the archive, and `file` identified both binaries as statically linked x86-64 Linux executables. Archive SHA-256 is `265d462ec17d1d5e1aa39243fa43b30733a68d54f005b4f7aac6975938880ff3`.
+- Ran the same signed-archive harness, `tests/linux-smoke.py` and `tests/track-d-smoke.py`, on the disposable GitHub-hosted Ubuntu 24.04 runner. The job verified `Linux x86_64`, `RUNNER_ARCH=X64` and systemd as PID 1. The signed installer accepted the original archive, rejected a changed manifest and archive, and installed the matching binaries and service units. [Passing workflow run](https://github.com/AnisShreyan/OppsAi/actions/runs/49147996456)
+- All five sample runtimes passed with systemd 255, rootless Podman 4.9.3 and Caddy 2.6.2. Verified Git cloning, deployment configuration and environment variables, logs, actual Dockerfile build cancellation, failed-health preservation, rollback, lifecycle, trusted HTTPS, unrelated Caddy route preservation, backup, reinstall, and data-preserving uninstall.
+- Initial runs uncovered hosted-runner environment leakage into the rootless Podman account. The passing run used socket activation and the deployment account's own home, storage configuration and runtime directory. It used the same signed archive and the shipped OppsAi units with the Track D drop-in. The HTTPS check used a trusted local Caddy CA.
+- The cleanup job deleted `codex/track-d-native-amd64-acceptance` using a lease on the tested commit. An independent GitHub ref lookup subsequently returned HTTP 404. [Cleanup job](https://github.com/AnisShreyan/OppsAi/actions/runs/49147996456/job/151189828807)
+
+## Track D signed-package acceptance · 2026-12-13
+
+| Check | Result |
+| --- | --- |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-d-signed-fixed-fixture arm64` | Built the embedded dashboard and agent as Linux ARM64 binaries and signed the local fixture with a disposable key. Both `openssl dgst -sha256 -verify signing.pub -signature checksums.txt.sig checksums.txt` and `sha256sum -c checksums.txt` passed. Archive SHA-256 was `57fff6d2cef594b3d49f51bb1f1708d40c5ac6cc9f346c7e4896d09ade4ce51a`. |
+| `bash tests/installer-verification.sh` and the package's `install.sh --verify-only v0.1.0-alpha linux_arm64` | The fixture passed verification. Changes to the manifest and archive were rejected in the guest. The running binaries and installed units matched the signed archive, and migration `004_project_deployment.sql` applied. |
+| `OPPSAI_DISPOSABLE_TEST=1 OPPSAI_TEST_GIT_REPOSITORY=https://github.com/octocat/Hello-World.git python3 /tmp/oppsai-track-d-signed-fixed/signed-track-d.py` | The local harness ran `tests/linux-smoke.py` and `tests/track-d-smoke.py` against a clean OppsAi install on a disposable Debian 13 ARM64 Lima VM, using the packaged systemd units, Podman 5.4.2, and Caddy 2.6.2. All five sample runtimes passed. The run verified Git cloning, configuration and environment editing, logs, actual build cancellation, failed-health preservation, rollback, lifecycle, and data-preserving uninstall. |
+| Caddy HTTPS | Workload and static routes passed trusted TLS, hostname and ingress checks, route conflict and removal checks, and a check that the unrelated Caddy route still served its original response. The VM used guest hostname mappings and a trusted local Caddy CA. |
+| Public ACME | Skipped. The repository and task environment supplied no authorized staging hostname or publicly reachable staging ingress. Both GitHub metadata queries returned empty lists. [Environments](https://api.github.com/repos/AnisShreyan/OppsAi/environments) · [Deployments](https://api.github.com/repos/AnisShreyan/OppsAi/deployments) |
+
+The first signed run reproduced a Podman build failure when the supervising process and OCI payload shared one cgroup. The corrected agent puts them in sibling subgroups of the delegated systemd service. The rebuilt and re-signed package completed the full rerun, including cancellation of an in-flight Dockerfile build. The disposable VM was confirmed stopped after acceptance. Go tests, vet, and the Linux AMD64 cross-build passed after the fix. This acceptance used a local signing key and ARM64. Official signing and public ACME issuance and renewal remain release gates.
+
+## Track D projects and deployment · 2026-12-13
+
+- Implemented authenticated project configuration, write-only environment values, deployment operations, bounded build and runtime logs, cancellation, and verified rollback. Existing discovery, empty creation, public HTTPS clone, manual import, static snapshots, and manual HTTP monitoring remain available.
+- The typed Linux agent runs Node.js, Go, Python and Dockerfile releases through a dedicated rootless Podman account. A healthy candidate becomes active only after its loopback HTTP check passes. Managed Caddy domains use a reserved route list, conditional updates, DNS ingress validation, and trusted HTTPS route verification.
+- Track branch is `codex/track-d-projects`. Integrate migration `004_project_deployment.sql` and deploy the matching dashboard and agent binaries together. Optional capabilities require the systemd drop-in, rootless socket, Caddy server and gateway settings in the [Track D integration guide](docs/tracks/D-projects.md).
+
+| Command | Result |
+| --- | --- |
+| `npm --prefix web ci --offline --cache /private/tmp/oppsai-track-b-npm`, `npm --prefix web run check`, `npm --prefix web run build` | Clean frontend install, zero check diagnostics, and successful embedded static build. |
+| `npm --prefix web test` | Nine tests passed with Chrome and the production assets, including workload configuration, environment editing, cancellation, and domain status. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache go test -tags frontend ./...` and `go vet -tags frontend ./...` | Passed on macOS ARM64. The tests use loopback listeners. |
+| `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags frontend ./cmd/oppsai ./cmd/oppsai-agent` | Passed. Native AMD64 acceptance is recorded above. |
+| Cross-compiled `go test -tags frontend -c` binaries for `./internal/agent`, `./internal/deployment` and `./internal/projects`, executed under Debian 13 ARM64 | All three suites passed in the disposable systemd VM. |
+| `OPPSAI_DISPOSABLE_TEST=1 OPPSAI_TEST_GIT_REPOSITORY=https://github.com/octocat/Hello-World.git python3 tests/track-d-smoke.py smoke-admin /srv/oppsai/track-d apps.oppsai.test /usr/local/share/ca-certificates/oppsai-track-d-test.crt` | Passed in disposable Debian 13 ARM64 with Podman 5.4.2 and Caddy 2.6.2. Verified five real HTTP sample applications, Git import and path conflicts, configuration validation, environment application, logs, termination of an in-flight Dockerfile build and cancellation before health activation, failed health preservation, rollback, start, stop and restart, working static and workload HTTPS routes, DNS and hostname rejection, route conflicts and removal, and the unrelated Caddy route still serving the same response. |
+
+The TLS run used a temporary trusted local Caddy CA and guest host mappings. Live public DNS, ACME issuance and renewal, and production load remain unverified. DNS changes, other proxy engines, Compose deployments and workload data persistence are outside the implemented adapter scope.
+
 ## Track B dashboard · 2026-12-13
 
 - Completed the SvelteKit dashboard pass for sign-in, onboarding, overview, projects, terminal, files and editing, services, incidents, the AI assistant, and settings. The frontend uses the existing authenticated routes and capability flags, keeps unavailable actions disabled, and only reports mutations and recovery from backend responses.
@@ -62,12 +99,11 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 ## Pending features and release gates
 
 - No open defect is known in the completed ARM64 lifecycle checks.
-- Native AMD64 systemd acceptance, credentialed Codex inference, authorized personal-account verification, official signing, and public bootstrap hosting remain unverified or unconfigured.
-- Automated deployment for Node.js, Go, Python and Docker, dashboard-managed DNS and certificates, SMTP, project environment editing, broader filesystem ownership operations, and restricted auto-healing remain pending.
+- Credentialed Codex inference, authorized personal-account verification, official signing, and public bootstrap hosting remain unverified or unconfigured.
+- Public DNS and ACME acceptance for the optional Caddy integration, SMTP, broader filesystem ownership operations, and restricted auto-healing remain pending.
 
 ## Exact next steps
 
-1. Run the CI acceptance workflow on a native Linux AMD64 systemd host with the signed AMD64 archive.
-2. Provision a trusted Codex App Server executable and an API key on a disposable host. Verify one streamed turn, diagnostic tool use, cancellation and expired credential handling. Validate remote ChatGPT eligibility independently before enabling personal account sign-in.
-3. Implement and verify isolated build and run adapters for nonstatic workloads, managed DNS and ACME workflows, and the remaining settings listed in the readiness report before enabling them.
-4. Configure the official signing key and bootstrap host after release gates pass. Local packages are under `dist/v0.1.0-alpha`.
+1. Provision a trusted Codex App Server executable and an API key on a disposable host. Verify one streamed turn, diagnostic tool use, cancellation and expired credential handling. Validate remote ChatGPT eligibility independently before enabling personal account sign-in.
+2. Run the Track D acceptance suite against an authorized staging ingress with public DNS and ACME.
+3. Configure the official signing key and bootstrap host after release gates pass. Local packages are under `dist/v0.1.0-alpha`.

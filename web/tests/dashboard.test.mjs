@@ -320,3 +320,57 @@ test('keeps an assistant turn active when cancellation fails and aborts after th
 		pendingTurn.resolve(problem('Test ended', 499));
 	}
 });
+
+test('configures a managed workload, cancels deployment, and verifies a project domain', async (t) => {
+	const project = { id: 'p2', name: 'Example workload', path: 'workload', runtime: 'node', createdAt: stamp };
+	const config = { runtime: 'node', port: 8080, healthPath: '/' };
+	let finishDeployment, domain;
+	const { page, requests } = await dashboard(t, {
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/capabilities': () => json({ empty: true, import: true, clone: false, deploy: false, workloads: true, domains: true }),
+		'GET /api/projects/p2': () => json(project),
+		'GET /api/projects/p2/configuration': () => json(config),
+		'PUT /api/projects/p2/configuration': ({ body }) => json(JSON.parse(body)),
+		'GET /api/projects/p2/environment': () => json({ names: [] }),
+		'PATCH /api/projects/p2/environment': () => json({ names: ['SAMPLE_KEY'] }),
+		'GET /api/projects/p2/deployment': () => json({ active: 'release-one', previous: '', running: true, verified: true }),
+		'POST /api/projects/p2/deployment': () => new Promise(resolve => { finishDeployment = resolve; }),
+		'POST /api/projects/p2/deployment/cancel': () => {
+			finishDeployment(problem('project operation canceled', 409));
+			return { status: 202 };
+		},
+		'GET /api/projects/p2/deployment/logs': () => json({ logs: 'Sample application ready' }),
+		'GET /api/projects/p2/domain': () => json(domain ?? { proxy: 'caddy', status: 'unconfigured' }),
+		'PUT /api/projects/p2/domain': ({ body }) => {
+			domain = { ...JSON.parse(body), proxy: 'caddy', status: 'pending' };
+			return json(domain);
+		}
+	});
+	await page.goto(origin + '/#projects');
+	await button(page, project.name).click();
+	await button(page, 'Deployment').click();
+	await page.getByLabel('HTTP health path').fill('/ready');
+	assert.equal(await button(page, 'Deploy').isDisabled(), true);
+	await button(page, 'Save configuration').click();
+	await visible(page.getByText('Deployment configuration saved.'));
+	await page.getByLabel('Variable name').fill('SAMPLE_KEY');
+	await page.getByLabel('Value', { exact: true }).fill('private-value');
+	await button(page, 'Save variable').click();
+	await visible(page.getByText('SAMPLE_KEY', { exact: true }));
+	assert.equal(await page.getByLabel('Value', { exact: true }).inputValue(), '');
+	await button(page, 'Deploy').click();
+	await button(page, 'Confirm').click();
+	await button(page, 'Cancel operation').click();
+	await visible(page.getByRole('alert').filter({ hasText: 'project operation canceled' }));
+	await button(page, 'Load logs').click();
+	await visible(page.getByText('Sample application ready'));
+	await button(page, 'Domain').click();
+	await visible(page.getByText('No project domain configured.'));
+	await page.getByLabel('Hostname').fill('app.projects.example.test');
+	await button(page, 'Configure HTTPS').click();
+	await visible(page.getByText('Waiting for a trusted certificate and a healthy route.'));
+	domain.status = 'verified';
+	await button(page, 'Check status').click();
+	assert.equal(await page.getByRole('link', { name: domain.host }).getAttribute('href'), 'https://' + domain.host);
+	assert.equal(requests.find(({ key }) => key === 'POST /api/projects/p2/deployment/cancel').csrf, session.csrf);
+});

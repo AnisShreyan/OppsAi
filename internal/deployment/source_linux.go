@@ -22,9 +22,10 @@ const (
 )
 
 type sourceTree struct {
-	entries int
-	bytes   int64
-	device  uint64
+	entries  int
+	bytes    int64
+	device   uint64
+	workload bool
 }
 
 func privateDirectory(info os.FileInfo) bool {
@@ -52,6 +53,10 @@ func publishRelease(source, target string) error {
 }
 
 func copyStaticTree(ctx context.Context, workspace, folder, destination string) error {
+	return copySourceTree(ctx, workspace, folder, destination, false)
+}
+
+func copySourceTree(ctx context.Context, workspace, folder, destination string, workload bool) error {
 	root, err := unix.Open(workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return errInvalidSource
@@ -66,7 +71,7 @@ func copyStaticTree(ctx context.Context, workspace, folder, destination string) 
 		_ = unix.Close(project)
 		return errInvalidSource
 	}
-	tree := &sourceTree{device: info.Dev}
+	tree := &sourceTree{device: info.Dev, workload: workload}
 	return tree.copyDirectory(ctx, project, destination, 0)
 }
 
@@ -91,7 +96,7 @@ func (tree *sourceTree) copyDirectory(ctx context.Context, dir int, destination 
 			if tree.entries > maxEntries {
 				return errInvalidSource
 			}
-			if !allowedName(item.Name()) {
+			if !allowedName(item.Name()) && !(tree.workload && depth == 0 && item.Name() == ".dockerignore") {
 				continue
 			}
 			if err := tree.copyEntry(ctx, dir, item.Name(), filepath.Join(destination, item.Name()), depth); err != nil {
@@ -141,7 +146,13 @@ func (tree *sourceTree) copyEntry(ctx context.Context, dir int, name, destinatio
 			return errInvalidSource
 		}
 		tree.bytes += info.Size
-		return copyRegularFile(ctx, fd, &info, destination)
+		if err := copyRegularFile(ctx, fd, &info, destination); err != nil {
+			return err
+		}
+		if tree.workload && info.Mode&0111 != 0 {
+			return os.Chmod(destination, 0700)
+		}
+		return nil
 	default:
 		return errInvalidSource
 	}

@@ -46,3 +46,32 @@ Default config path `/etc/oppsai/config.json`, override with `--config`. JSON ke
 `staticListen` and `staticOrigin` optionally enable a separate static listener and distinct HTTPS hostname. GET/POST `/api/projects/{id}/deployment` expose bounded snapshot publication and rollback for static projects. POST accepts `{action:"deploy"|"rollback"}`. Successful responses carry `{active,previous,url}`. Public assets are available only through the static listener, under `/p/{project-id}/`, with the configured Host header.
 
 GET `/api/projects/{id}/health` returns `{enabled,status,port?,path?,httpStatus?,checkedAt?}`. PUT accepts `{port,path}`, and DELETE disables the check. The checker uses plain HTTP to 127.0.0.1, skips OppsAi listener ports and does not follow redirects.
+
+## Managed project releases
+
+Static projects keep the snapshot contract above. For other projects, the dashboard enables managed release controls when `GET /api/projects/capabilities` reports `workloads: true`. The Linux agent implements typed operations against a dedicated rootless Podman service.
+
+| Endpoint | Input or response |
+| --- | --- |
+| GET /api/projects/{id}/configuration | `{runtime,port,healthPath}`; derives defaults from the registered runtime until saved |
+| PUT /api/projects/{id}/configuration | Same fields. Runtime is `node`, `go`, `python`, or `docker`. Port is 1024–65535 inside the container. The health path must be a plain absolute path. |
+| GET /api/projects/{id}/environment | `{names: string[]}` |
+| PATCH /api/projects/{id}/environment | `{set?: Record<string,string>,remove?: string[]}` → `{names: string[]}`. Applies to the next build and activation. `PORT` is assigned by OppsAi. |
+| GET /api/projects/{id}/deployment | Managed release `{active,previous,running,verified,port?}`. The host port is ephemeral and published on IPv4 loopback. |
+| POST /api/projects/{id}/deployment | `{action:"deploy"|"rollback"|"start"|"stop"|"restart"}` → managed release. Static projects support `deploy` and `rollback`. |
+| POST /api/projects/{id}/deployment/cancel | 202 when cancellation was requested for an in-flight operation, 409 otherwise |
+| GET /api/projects/{id}/deployment/logs | `{logs:string}` with bounded latest build and active application output |
+
+The mutation request remains open while working. One project can mutate at a time. A managed deployment verifies an HTTP 2xx response without redirects before activating its candidate. Rollback starts and verifies the retained container, including its original runtime environment. Canceling an in-flight request aborts work before activation when the commit has not occurred. An accepted cancellation can take time to clean up.
+
+## Managed project domains
+
+With an available Caddy route list, capabilities reports `domains: true`.
+
+| Endpoint | Input or response |
+| --- | --- |
+| GET /api/projects/{id}/domain | `{host?,proxy:"caddy",status,expiresAt?}`. Status is `unconfigured`, `pending`, `dns-unverified`, or `verified`. |
+| PUT /api/projects/{id}/domain | `{host}` → domain status. Requires an active healthy release and DNS addresses matching configured ingress. |
+| DELETE /api/projects/{id}/domain | 204 after removing this project's managed route |
+
+Verification checks the configured hostname against each resolved ingress address on port 443 with normal certificate trust and a request through the managed project route. Pending includes certificate issuance and any HTTPS verification failure. Caddy owns certificate issuance and renewal. DNS records are provisioned externally.

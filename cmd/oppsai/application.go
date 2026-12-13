@@ -36,16 +36,20 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		return err == nil
 	}, auditStore.Record)
 	stateDir := filepath.Dir(cfg.Database)
-	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, Audit: auditStore}
+	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, Audit: auditStore, Workloads: client}
 	deployEnabled := cfg.StaticOrigin != ""
 	if deployEnabled {
 		if err := deploymentHandler.Validate(cfg.Origin); err != nil {
 			return nil, nil, err
 		}
 	}
-	projectHandler := projects.Handler{DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled}
+	domainHandler := deployment.DomainHandler{Deployment: deploymentHandler, Manager: client,
+		Suffix: cfg.ProjectDomainSuffix, Ingress: cfg.ProjectIngressAddresses,
+		ExcludedListeners: []string{cfg.Listen, cfg.StaticListen, cfg.ProjectListen},
+	}
+	projectHandler := projects.Handler{DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled, WorkloadsAvailable: deploymentHandler.WorkloadAvailable, DomainsAvailable: domainHandler.Available}
 	incidentStore := incidents.Store{DB: db}
-	healthChecks := monitoring.NewHTTPChecks(db, auditStore, cfg.Listen, cfg.StaticListen)
+	healthChecks := monitoring.NewHTTPChecks(db, auditStore, cfg.Listen, cfg.StaticListen, cfg.ProjectListen)
 	recoveryHandler := recovery.New(client, incidentStore.Fingerprint, func(r *http.Request) (string, error) {
 		session, err := authService.Lookup(r)
 		return session.ID, err
@@ -82,6 +86,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 			projectHandler.Routes(router)
 			healthChecks.Routes(router)
 			deploymentHandler.Routes(router)
+			domainHandler.Routes(router)
 			incidentStore.Routes(router)
 			recoveryHandler.Routes(router)
 			assistant.Routes(router)
@@ -90,6 +95,9 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	listeners := []applicationListener{{Address: cfg.Listen, Handler: handler}}
 	if deployEnabled {
 		listeners = append(listeners, applicationListener{Address: cfg.StaticListen, Handler: deploymentHandler.Static(cfg.Origin)})
+	}
+	if cfg.ProjectListen != "" {
+		listeners = append(listeners, applicationListener{Address: cfg.ProjectListen, Handler: domainHandler.Gateway()})
 	}
 	return listeners, func() { provider.Disconnect(); stop(); background.Wait() }, nil
 }

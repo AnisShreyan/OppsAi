@@ -40,6 +40,8 @@ type server struct {
 	workspace string
 	systemd   systemd
 	terminals chan struct{}
+	workloads *workloadWorker
+	proxy     *caddyProxy
 }
 
 func peerUID(conn *net.UnixConn) (uint32, error) {
@@ -209,6 +211,14 @@ func Serve(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("managed units policy: %w", err)
 	}
+	workloads, err := newWorkloadWorker(cfg, dashboard, terminal)
+	if err != nil {
+		return err
+	}
+	proxy, err := newCaddyProxy(cfg)
+	if err != nil {
+		return err
+	}
 	listener, err := listen(cfg.Socket, dashboard.gid)
 	if err != nil {
 		return err
@@ -216,7 +226,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	defer listener.Close()
 	cancelListener := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer cancelListener()
-	srv := server{dashboard: dashboard, terminal: terminal, workspace: root, systemd: systemd{units}, terminals: make(chan struct{}, 8)}
+	srv := server{dashboard: dashboard, terminal: terminal, workspace: root, systemd: systemd{units}, terminals: make(chan struct{}, 8), workloads: workloads, proxy: proxy}
 	connections := make(chan struct{}, maxConnections)
 	slog.Info("Linux management agent is listening", "socket", cfg.Socket)
 	for {
@@ -247,13 +257,20 @@ func (s server) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
 	var req request
-	if readMessage(conn, &req, 4096) != nil || !validRequest(req) {
+	if readMessage(conn, &req, 128*1024) != nil || !validRequest(req) {
 		_ = writeMessage(conn, response{Error: "forbidden"})
 		return
 	}
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	var result response
 	switch req.Op {
+	case "domain":
+		result = s.proxy.serve(ctx, *req.Domain)
+		_ = writeMessage(conn, result)
+		return
+	case "workload":
+		s.serveWorkload(ctx, conn, *req.Workload)
+		return
 	case "services":
 		result.Services, err = s.discover(ctx)
 	case "change":
@@ -273,6 +290,18 @@ func (s server) handle(ctx context.Context, conn *net.UnixConn) {
 }
 
 func validRequest(req request) bool {
+	if req.Op == "domain" {
+		return req.Unit == "" && req.Action == "" && req.Path == "" && req.Workload == nil && req.Domain != nil && req.Domain.Valid()
+	}
+	if req.Domain != nil {
+		return false
+	}
+	if req.Op == "workload" {
+		return req.Unit == "" && req.Action == "" && req.Path == "" && req.Workload != nil && req.Workload.Valid()
+	}
+	if req.Workload != nil {
+		return false
+	}
 	switch req.Op {
 	case "services":
 		return req.Unit == "" && req.Action == "" && req.Path == ""

@@ -9,19 +9,24 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/AnisShreyan/OppsAi/internal/platform"
 )
 
 const DefaultPath = "/etc/oppsai/config.json"
 
 type Config struct {
-	Listen       string `json:"listen"`
-	Origin       string `json:"origin"`
-	Database     string `json:"database"`
-	Workspace    string `json:"workspace"`
-	AgentSocket  string `json:"agentSocket"`
-	CodexBinary  string `json:"codexBinary,omitempty"`
-	StaticListen string `json:"staticListen,omitempty"`
-	StaticOrigin string `json:"staticOrigin,omitempty"`
+	Listen                  string   `json:"listen"`
+	Origin                  string   `json:"origin"`
+	Database                string   `json:"database"`
+	Workspace               string   `json:"workspace"`
+	AgentSocket             string   `json:"agentSocket"`
+	CodexBinary             string   `json:"codexBinary,omitempty"`
+	StaticListen            string   `json:"staticListen,omitempty"`
+	StaticOrigin            string   `json:"staticOrigin,omitempty"`
+	ProjectListen           string   `json:"projectListen,omitempty"`
+	ProjectDomainSuffix     string   `json:"projectDomainSuffix,omitempty"`
+	ProjectIngressAddresses []string `json:"projectIngressAddresses,omitempty"`
 }
 
 func Load(path string) (Config, error) {
@@ -64,6 +69,28 @@ func (c Config) Validate() error {
 			staticOrigin.User != nil || staticOrigin.Path != "" || staticOrigin.RawQuery != "" ||
 			staticOrigin.ForceQuery || staticOrigin.Fragment != "" {
 			return fmt.Errorf("static hosting needs a separate loopback listener and a distinct HTTPS hostname")
+		}
+	}
+	if c.ProjectListen != "" || c.ProjectDomainSuffix != "" || len(c.ProjectIngressAddresses) != 0 {
+		host, port, _ := net.SplitHostPort(c.ProjectListen)
+		_, dashboardPort, _ := net.SplitHostPort(c.Listen)
+		_, staticPort, _ := net.SplitHostPort(c.StaticListen)
+		if host != "127.0.0.1" || !loopbackAddress(c.ProjectListen) || port == dashboardPort || port == staticPort ||
+			!platform.ValidDomain(c.ProjectDomainSuffix) || len(c.ProjectIngressAddresses) == 0 || len(c.ProjectIngressAddresses) > 8 {
+			return fmt.Errorf("project domains require a distinct IPv4 loopback listener, hostname suffix and ingress IP addresses")
+		}
+		for _, origin := range []string{c.Origin, c.StaticOrigin} {
+			if parsed, err := url.Parse(origin); err == nil {
+				hostname := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+				if hostname == c.ProjectDomainSuffix || strings.HasSuffix(hostname, "."+c.ProjectDomainSuffix) {
+					return fmt.Errorf("project domains must exclude the dashboard and static listener hostnames")
+				}
+			}
+		}
+		for _, address := range c.ProjectIngressAddresses {
+			if ip := net.ParseIP(address); ip == nil || !ip.IsGlobalUnicast() {
+				return fmt.Errorf("project ingress addresses must be unicast IP literals")
+			}
 		}
 	}
 	for _, path := range []string{c.Database, c.Workspace, c.AgentSocket} {
