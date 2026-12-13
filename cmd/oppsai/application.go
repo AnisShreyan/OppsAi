@@ -71,10 +71,14 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		},
 	}
 	provider := &ai.Codex{Binary: cfg.CodexBinary, Directory: filepath.Join(filepath.Dir(cfg.Database), "codex-work"), Tools: mcp.Summary{Snapshot: monitor.Snapshot}}
+	recoveryHandler.SetDiagnosis(provider.Structured)
 	assistant := ai.Handler{Provider: provider, Audit: auditStore}
 	ctx, stop := context.WithCancel(context.Background())
 	var background sync.WaitGroup
 	background.Go(func() { monitor.Run(ctx) })
+	if len(cfg.AutoRestartUnits) > 0 {
+		background.Go(func() { recoveryHandler.RunAuto(ctx, db, cfg.AutoRestartUnits, auditStore.RecordContext) })
+	}
 	background.Go(func() { healthChecks.Run(ctx) })
 	background.Go(func() { monitoring.RunTLS(ctx, incidentStore, cfg.Origin, cfg.StaticOrigin) })
 	handler := api.New(api.Options{

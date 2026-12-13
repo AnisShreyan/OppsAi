@@ -25,7 +25,11 @@ func (s Store) Record(r *http.Request, action, target, outcome string) {
 }
 
 func (s Store) RecordChecked(r *http.Request, action, target, outcome string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+	return s.RecordContext(r.Context(), action, target, outcome)
+}
+
+func (s Store) RecordContext(parent context.Context, action, target, outcome string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 3*time.Second)
 	defer cancel()
 	if len(target) > 180 {
 		target = strings.ToValidUTF8(target[:180], "")

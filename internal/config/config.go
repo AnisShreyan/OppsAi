@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -15,12 +16,15 @@ import (
 
 const DefaultPath = "/etc/oppsai/config.json"
 
+var recoveryUnit = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,118}\.service$`)
+
 type Config struct {
 	Listen                  string   `json:"listen"`
 	Origin                  string   `json:"origin"`
 	Database                string   `json:"database"`
 	Workspace               string   `json:"workspace"`
 	AgentSocket             string   `json:"agentSocket"`
+	AutoRestartUnits        []string `json:"autoRestartUnits,omitempty"`
 	CodexBinary             string   `json:"codexBinary,omitempty"`
 	StaticListen            string   `json:"staticListen,omitempty"`
 	StaticOrigin            string   `json:"staticOrigin,omitempty"`
@@ -97,6 +101,16 @@ func (c Config) Validate() error {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			return fmt.Errorf("database, workspace and agent socket must be clean absolute paths")
 		}
+	}
+	if len(c.AutoRestartUnits) > 8 {
+		return fmt.Errorf("autoRestartUnits supports at most eight systemd services")
+	}
+	units := make(map[string]bool, len(c.AutoRestartUnits))
+	for _, unit := range c.AutoRestartUnits {
+		if !recoveryUnit.MatchString(unit) || units[unit] || unit == "oppsai.service" || unit == "oppsai-agent.service" {
+			return fmt.Errorf("autoRestartUnits requires unique exact service names and excludes OppsAi itself")
+		}
+		units[unit] = true
 	}
 	if c.CodexBinary != "" && !filepath.IsAbs(c.CodexBinary) {
 		return fmt.Errorf("codexBinary must be an absolute executable path")

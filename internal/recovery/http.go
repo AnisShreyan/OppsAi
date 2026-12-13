@@ -25,7 +25,8 @@ var (
 )
 
 type Handler struct {
-	manager      platform.ServiceManager
+	manager      platform.RecoveryManager
+	diagnose     func(context.Context, string, map[string]any) (string, error)
 	readIncident func(context.Context, string) (string, bool, error)
 	sessionID    func(*http.Request) (string, error)
 	audit        func(*http.Request, string, string, string) error
@@ -34,7 +35,7 @@ type Handler struct {
 }
 
 func New(
-	manager platform.ServiceManager,
+	manager platform.RecoveryManager,
 	readIncident func(context.Context, string) (fingerprint string, active bool, err error),
 	sessionID func(*http.Request) (string, error),
 	audit func(*http.Request, string, string, string) error,
@@ -48,14 +49,15 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 type planResponse struct {
-	ID             string    `json:"id"`
-	IncidentID     string    `json:"incidentId"`
-	Service        string    `json:"service"`
-	Action         string    `json:"action"`
-	ObservedStatus string    `json:"observedStatus"`
-	Evidence       string    `json:"evidence"`
-	Risk           string    `json:"risk"`
-	ExpiresAt      time.Time `json:"expiresAt"`
+	ID             string     `json:"id,omitempty"`
+	IncidentID     string     `json:"incidentId"`
+	Service        string     `json:"service"`
+	Action         string     `json:"action"`
+	ObservedStatus string     `json:"observedStatus"`
+	Evidence       string     `json:"evidence"`
+	Risk           string     `json:"risk"`
+	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
+	Diagnosis      string     `json:"diagnosis,omitempty"`
 }
 
 type result struct {
@@ -67,7 +69,9 @@ type result struct {
 }
 
 func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
-	var input struct{}
+	var input struct {
+		Diagnose bool `json:"diagnose"`
+	}
 	if !api.Decode(w, r, &input) {
 		return
 	}
@@ -76,24 +80,60 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { <-h.slots }()
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	state, err := h.failedService(ctx, incidentID)
+	state, err := h.preflight(r.Context(), incidentID)
 	if err != nil {
 		h.failure(w, err)
 		return
+	}
+	response := planResponse{
+		IncidentID: incidentID, Service: state.Name, Action: restart,
+		ObservedStatus: state.Status,
+		Evidence:       "The management agent reported the allowlisted systemd unit as failed.",
+		Risk:           "Restarting can interrupt requests or in-flight work. Verification checks for a stable running process.",
+	}
+	if input.Diagnose {
+		if h.diagnose == nil {
+			api.Error(w, http.StatusServiceUnavailable, "AI diagnosis is unavailable")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+		defer cancel()
+		suggestion, err := h.diagnoseService(ctx, state)
+		if err != nil {
+			api.Error(w, http.StatusBadGateway, "AI diagnosis could not complete. A manual restart plan is available.")
+			return
+		}
+		response.Diagnosis = suggestion.Diagnosis
+		response.Action = suggestion.Action
+		if response.Action == "observe" {
+			response.Risk = ""
+			api.JSON(w, http.StatusOK, response)
+			return
+		}
+		// Inference may outlast the original observation or session.
+		current, err := h.preflight(r.Context(), incidentID)
+		if err != nil {
+			h.failure(w, err)
+			return
+		}
+		if current != state {
+			h.failure(w, operations.ErrStale)
+			return
+		}
+		currentSession, err := h.sessionID(r)
+		if err != nil || currentSession != session {
+			api.Error(w, http.StatusUnauthorized, "the originating session expired")
+			return
+		}
 	}
 	issued, err := h.approvals.Issue(session, incidentID, state.Name, time.Now())
 	if err != nil {
 		h.failure(w, err)
 		return
 	}
-	api.JSON(w, http.StatusOK, planResponse{
-		ID: issued.ID, IncidentID: issued.IncidentID, Service: issued.Unit, Action: restart,
-		ObservedStatus: state.Status, Evidence: "The management agent reported the allowlisted systemd unit as failed.",
-		Risk:      "Restarting can interrupt requests or in-flight work. The check verifies that the unit has a running process after restart.",
-		ExpiresAt: issued.ExpiresAt.UTC(),
-	})
+	expires := issued.ExpiresAt.UTC()
+	response.ID, response.ExpiresAt = issued.ID, &expires
+	api.JSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
@@ -128,9 +168,7 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 	dispatched := false
 	defer func() { finish(time.Now(), dispatched) }()
 
-	preflight, stopPreflight := context.WithTimeout(r.Context(), 10*time.Second)
-	state, err := h.failedService(preflight, plan.IncidentID)
-	stopPreflight()
+	state, err := h.preflight(r.Context(), plan.IncidentID)
 	if err != nil {
 		h.failure(w, err)
 		return
@@ -158,34 +196,36 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dispatched = true
-	// A systemd job may continue after the browser closes. Continue the
-	// bounded verification and audit once the approved command is dispatched.
-	work, stopWork := context.WithTimeout(context.WithoutCancel(r.Context()), 35*time.Second)
+	code, outcome := h.execute(r.Context(), plan.Unit)
+	h.finish(w, r, target, code, outcome)
+}
+
+func (h *Handler) execute(ctx context.Context, unit string) (int, result) {
+	// Once dispatched, a systemd job may outlive the request. Bound verification independently.
+	work, stopWork := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
 	defer stopWork()
 	change, stopChange := context.WithTimeout(work, 25*time.Second)
-	err = h.manager.Change(change, plan.Unit, restart)
+	err := h.manager.RestartFailedService(change, unit)
 	stopChange()
 	if err != nil {
-		h.finish(w, r, target, http.StatusBadGateway, result{
+		return http.StatusBadGateway, result{
 			Status: "restart_unconfirmed", Error: "The restart was not confirmed. Check the service status.",
-			Service: plan.Unit,
-		})
-		return
+			Service: unit,
+		}
 	}
 	verify, stopVerify := context.WithTimeout(work, 8*time.Second)
-	observed, verified := h.verify(verify, plan.Unit, time.Second)
+	observed, verified := h.verify(verify, unit, time.Second)
 	stopVerify()
 	if !verified {
-		h.finish(w, r, target, http.StatusConflict, result{
+		return http.StatusConflict, result{
 			Status: "unverified", Error: "The restart ran, but a stable active process could not be verified.",
-			Service: plan.Unit, ObservedStatus: observed.Status,
-		})
-		return
+			Service: unit, ObservedStatus: observed.Status,
+		}
 	}
 	now := time.Now().UTC()
-	h.finish(w, r, target, http.StatusOK, result{
-		Status: "verified", Service: plan.Unit, ObservedStatus: observed.Status, VerifiedAt: &now,
-	})
+	return http.StatusOK, result{
+		Status: "verified", Service: unit, ObservedStatus: observed.Status, VerifiedAt: &now,
+	}
 }
 
 func (h *Handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (session, incident string, ok bool) {
@@ -216,45 +256,38 @@ func (h *Handler) enter(w http.ResponseWriter) bool {
 	}
 }
 
-func (h *Handler) failedService(ctx context.Context, id string) (platform.Service, error) {
+func (h *Handler) preflight(parent context.Context, id string) (platform.ServiceDiagnostic, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
 	fingerprint, active, err := h.readIncident(ctx, id)
 	if err != nil {
-		return platform.Service{}, err
+		return platform.ServiceDiagnostic{}, err
 	}
 	unit, isService := strings.CutPrefix(fingerprint, "service/")
 	if !active || !isService || !unitName.MatchString(unit) {
-		return platform.Service{}, errOutside
+		return platform.ServiceDiagnostic{}, errOutside
 	}
-	service, err := h.service(ctx, unit)
+	service, err := h.manager.InspectService(ctx, unit)
+	if errors.Is(err, platform.ErrServiceNotManageable) {
+		return platform.ServiceDiagnostic{}, errOutside
+	}
 	if err != nil {
-		return platform.Service{}, err
+		return platform.ServiceDiagnostic{}, err
 	}
-	if !service.Manageable {
-		return platform.Service{}, errOutside
+	if !service.Manageable || service.Name != unit || service.Kind != "systemd" {
+		return platform.ServiceDiagnostic{}, errOutside
 	}
 	if service.Status != "failed" {
-		return platform.Service{}, errChanged
+		return platform.ServiceDiagnostic{}, errChanged
 	}
 	return service, nil
-}
-
-func (h *Handler) service(ctx context.Context, unit string) (platform.Service, error) {
-	list, err := h.manager.List(ctx)
-	if err != nil {
-		return platform.Service{}, err
-	}
-	for _, service := range list {
-		if service.Name == unit && service.Kind == "systemd" {
-			return service, nil
-		}
-	}
-	return platform.Service{}, errChanged
 }
 
 func (h *Handler) verify(ctx context.Context, unit string, interval time.Duration) (platform.Service, bool) {
 	var last platform.Service
 	for ctx.Err() == nil {
-		service, err := h.service(ctx, unit)
+		diagnostic, err := h.manager.InspectService(ctx, unit)
+		service := diagnostic.Service
 		if err == nil {
 			if ctx.Err() == nil && running(service) && running(last) && last.PID == service.PID {
 				return service, true

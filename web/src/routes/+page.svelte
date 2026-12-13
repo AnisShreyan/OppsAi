@@ -345,7 +345,7 @@
 				{:else if page === 'terminal'}<Terminal />
 				{:else if page === 'files'}<Files onassist={assist} ondirty={(dirty) => editorDirty = dirty} />
 				{:else if page === 'services'}<Services onassist={assist} />
-				{:else if page === 'incidents'}<Incidents onassist={assist} />
+				{:else if page === 'incidents'}<Incidents onassist={assist} aiConnected={status?.connected === true} />
 				{:else if page === 'settings'}
 					<SettingsPage {session} onsession={applySession} onname={(value) => name = value} ai={status} {aiError} {checkingAI} refreshauth={refreshAI} onassist={assist} />
 				{/if}

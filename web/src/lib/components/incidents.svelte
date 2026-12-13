@@ -6,7 +6,7 @@
 	import State from './state.svelte';
 	import Recovery from './incident-recovery.svelte';
 
-	let { onassist }: { onassist: (prompt: string) => void } = $props();
+	let { onassist, aiConnected }: { onassist: (prompt: string) => void; aiConnected: boolean } = $props();
 	let incidents = $state<Incident[]>([]);
 	let loading = $state(true);
 	let error = $state('');
@@ -52,8 +52,9 @@
 					<div class="actions">
 						{#if incident.status === 'active' && incident.service}
 							<Button onclick={() => reviewing = incident}><RotateCw size={16} /> Review restart</Button>
+						{:else}
+							<Button onclick={() => onassist('Help diagnose incident ' + incident.title + '. Incident status: ' + incident.status + '. Suggest evidence to collect and recovery steps.')}><Sparkles size={16} /> Diagnose with AI</Button>
 						{/if}
-						<Button onclick={() => onassist('Help diagnose incident ' + incident.title + '. Incident status: ' + incident.status + '. Suggest evidence to collect and recovery steps.')}><Sparkles size={16} /> Diagnose with AI</Button>
 					</div>
 				</div>
 				<h2>{incident.title}</h2>
@@ -68,5 +69,5 @@
 {/if}
 
 {#if reviewing}
-	<Recovery incident={reviewing} onclose={closeReview} onverified={() => refreshAfterReview = true} />
+	<Recovery incident={reviewing} {aiConnected} onclose={closeReview} onverified={() => refreshAfterReview = true} />
 {/if}

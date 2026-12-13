@@ -29,19 +29,19 @@ Module `github.com/AnisShreyan/OppsAi`. All API paths start with `/api`. Except 
 | POST /api/projects | `{name,path,method,repository}`; empty, import, clone |
 | GET /api/projects/{id} | Project object |
 | GET /api/incidents | Array of `{id,title,severity,status,summary,firstSeen,lastSeen,service?}` |
-| POST /api/incidents/{id}/recovery | `{}` → `{id,incidentId,service,action,observedStatus,evidence,risk,expiresAt}` |
+| POST /api/incidents/{id}/recovery | `{diagnose?: boolean}` → `{id,incidentId,service,action,observedStatus,evidence,risk,expiresAt,diagnosis?}` for a restart. An AI recommendation of `observe` has no `id` or `expiresAt`. An empty object requests the manual plan. |
 | POST /api/incidents/{id}/recovery/{planId}/approve | `{confirmed:true}` → `{status:"verified",service,observedStatus,verifiedAt}` after observed recovery |
-| GET /api/ai/status | `{available,connected,personalAccountAvailable,reason}` |
+| GET /api/ai/status | `{available,connected,inferenceVerified,personalAccountAvailable,reason}` |
 | POST /api/ai/connect | `{apiKey}` |
 | POST /api/ai/disconnect | 204 |
-| POST /api/ai/turn | `{prompt,threadId?}` → NDJSON events |
+| POST /api/ai/turn | `{prompt,threadId?}` → NDJSON `thread`, `delta`, and `tool` events, terminating with `done` or `error`. Chat IDs are valid for the current provider connection. |
 | POST /api/ai/cancel | 204 |
 
-Linux file paths are relative to the configured workspace root. Track C handlers are mounted under the authenticated /api group. No agent or terminal capability is passed to AI. Unsupported routes can return 501 with a specific reason and the frontend must leave unsupported mutations disabled.
+Linux file paths are relative to the configured workspace root. Track C handlers are mounted under the authenticated /api group. The model receives bounded diagnostic observations and an aggregate metrics tool. Agent and terminal operations remain in the application and management agent. Unsupported routes can return 501 with a specific reason and the frontend must leave unsupported mutations disabled.
 
 ## Runtime configuration
 
-Default config path `/etc/oppsai/config.json`, override with `--config`. JSON keys `listen` (default `127.0.0.1:8088`), `origin` (default `http://127.0.0.1:8088`), `database` (`/var/lib/oppsai/oppsai.db`), `workspace` (`/srv/oppsai/projects`), `agentSocket` (`/run/oppsai-agent/agent.sock`). TLS may terminate at a trusted reverse proxy over the loopback listener. Installer runs CLI as service user `oppsai`. CLI form `oppsai COMMAND --config PATH`; setup and password-reset prompts use /dev/tty. Agent CLI coordinates flags with track C.
+Default config path `/etc/oppsai/config.json`, override with `--config`. JSON keys `listen` (default `127.0.0.1:8088`), `origin` (default `http://127.0.0.1:8088`), `database` (`/var/lib/oppsai/oppsai.db`), `workspace` (`/srv/oppsai/projects`), `agentSocket` (`/run/oppsai-agent/agent.sock`). TLS may terminate at a trusted reverse proxy over the loopback listener. Optional `codexBinary` enables the assistant. Optional `autoRestartUnits` defaults to an empty list and accepts up to eight exact systemd service names from the management agent allowlist. See [Track E integration](tracks/E-diagnostics.md). Installer runs CLI as service user `oppsai`. CLI form `oppsai COMMAND --config PATH`; setup and password-reset prompts use /dev/tty. Agent CLI coordinates flags with track C.
 
 `staticListen` and `staticOrigin` optionally enable a separate static listener and distinct HTTPS hostname. GET/POST `/api/projects/{id}/deployment` expose bounded snapshot publication and rollback for static projects. POST accepts `{action:"deploy"|"rollback"}`. Successful responses carry `{active,previous,url}`. Public assets are available only through the static listener, under `/p/{project-id}/`, with the configured Host header.
 
