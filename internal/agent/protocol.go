@@ -59,11 +59,12 @@ type request struct {
 }
 
 type response struct {
-	Error    string                `json:"error,omitempty"`
-	Services []platform.Service    `json:"services,omitempty"`
-	Logs     string                `json:"logs,omitempty"`
-	Workload *WorkloadReply        `json:"workload,omitempty"`
-	Domain   *platform.DomainRoute `json:"domain,omitempty"`
+	Error    string                      `json:"error,omitempty"`
+	Services []platform.Service          `json:"services,omitempty"`
+	Logs     string                      `json:"logs,omitempty"`
+	Service  *platform.ServiceDiagnostic `json:"service,omitempty"`
+	Workload *WorkloadReply              `json:"workload,omitempty"`
+	Domain   *platform.DomainRoute       `json:"domain,omitempty"`
 }
 
 func decodeMessage(message []byte, target any) error {
@@ -207,6 +208,25 @@ func (client *Client) Logs(ctx context.Context, unit string) (string, error) {
 
 func (client *Client) Change(ctx context.Context, unit, action string) error {
 	_, _, err := client.exchange(ctx, request{Op: "change", Unit: unit, Action: action}, false)
+	return err
+}
+
+func (client *Client) InspectService(ctx context.Context, unit string) (platform.ServiceDiagnostic, error) {
+	reply, _, err := client.exchange(ctx, request{Op: "inspect-service", Unit: unit}, false)
+	if errors.Is(err, ErrForbidden) {
+		return platform.ServiceDiagnostic{}, platform.ErrServiceNotManageable
+	}
+	if err != nil {
+		return platform.ServiceDiagnostic{}, err
+	}
+	if reply.Service == nil || reply.Service.Name != unit {
+		return platform.ServiceDiagnostic{}, ErrOperation
+	}
+	return *reply.Service, nil
+}
+
+func (client *Client) RestartFailedService(ctx context.Context, unit string) error {
+	_, _, err := client.exchange(ctx, request{Op: "restart-failed-service", Unit: unit}, false)
 	return err
 }
 

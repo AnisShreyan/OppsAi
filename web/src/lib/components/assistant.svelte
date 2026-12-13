@@ -124,6 +124,7 @@
 				void scrollToLatest();
 			});
 			if (!output?.text) failed = 'The provider returned no response.';
+			if (status?.inferenceVerified === false) void refresh();
 		} catch (cause) {
 			if (!active.signal.aborted) {
 				failed = errorMessage(cause);
@@ -171,6 +172,7 @@
 				{:else}
 					<h3>How can I help?</h3>
 					<p class="muted">Ask about your projects, services, or incidents.</p>
+				{#if status?.inferenceVerified === false}<p class="muted">Send a message to verify model access.</p>{/if}
 				{/if}
 				{#if events.length}<ul class="assistant-events">{#each events as activity}<li>{activity}</li>{/each}</ul>{/if}
 				{#if busy}<p class="muted" role="status">Response in progress…</p>{/if}

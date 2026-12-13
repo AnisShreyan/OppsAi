@@ -8,11 +8,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 )
 
 var errProvider = errors.New("Codex App Server disconnected or rejected the request")
+
+const diagnosticPermissions = "oppsai_diagnostics"
 
 type message struct {
 	ID     json.RawMessage `json:"id"`
@@ -34,9 +37,21 @@ type process struct {
 }
 
 func launch(binary, dir string) (*process, error) {
+	home, err := os.MkdirTemp(filepath.Dir(dir), "codex-profile-")
+	if err != nil {
+		return nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			_ = os.RemoveAll(home)
+		}
+	}()
 	cmd := exec.Command(binary, "app-server", "--listen", "stdio://", "--strict-config",
 		"-c", `cli_auth_credentials_store="ephemeral"`,
-		"-c", `sandbox_mode="read-only"`,
+		"-c", `default_permissions="`+diagnosticPermissions+`"`,
+		"-c", `permissions.`+diagnosticPermissions+`.filesystem={":workspace_roots"={"."="read"}}`,
+		"-c", `permissions.`+diagnosticPermissions+`.network.enabled=false`,
 		"-c", `approval_policy="never"`,
 		"-c", `web_search="disabled"`,
 		"-c", `mcp_servers={}`,
@@ -44,10 +59,18 @@ func launch(binary, dir string) (*process, error) {
 		"-c", `features.unified_exec=false`,
 		"-c", `features.plugins=false`,
 		"-c", `features.apps=false`,
+		"-c", `features.code_mode=false`,
+		"-c", `features.code_mode_host=false`,
+		"-c", `features.multi_agent=false`,
+		"-c", `features.multi_agent_v2=false`,
+		"-c", `features.computer_use=false`,
+		"-c", `features.image_generation=false`,
+		"-c", `features.shell_snapshot=false`,
+		"-c", `features.skip_host_skill_discovery=true`,
 		"-c", `features.skill_mcp_dependency_install=false`,
 	)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "RUST_LOG=off"}
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "RUST_LOG=off", "HOME=" + home, "CODEX_HOME=" + home}
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 3 * time.Second
 	input, err := cmd.StdinPipe()
@@ -64,9 +87,11 @@ func launch(binary, dir string) (*process, error) {
 		output.Close()
 		return nil, err
 	}
+	started = true
 	p := &process{cmd: cmd, in: input, enc: json.NewEncoder(input), inbox: make(chan message, 64), done: make(chan struct{}), closed: make(chan struct{})}
 	go func() {
 		defer close(p.done)
+		defer os.RemoveAll(home)
 		defer close(p.inbox)
 		scanner := bufio.NewScanner(output)
 		scanner.Buffer(make([]byte, 16<<10), 2<<20)
@@ -80,9 +105,23 @@ func launch(binary, dir string) (*process, error) {
 			case <-p.closed:
 				_ = p.cmd.Wait()
 				return
+			default:
+				// Stop on sustained backpressure while the client is idle or stalled.
+				timer := time.NewTimer(15 * time.Second)
+				select {
+				case p.inbox <- m:
+					timer.Stop()
+					continue
+				case <-p.closed:
+				case <-timer.C:
+				}
+				timer.Stop()
+				p.stop()
+				_ = p.cmd.Wait()
+				return
 			}
 		}
-		_ = p.cmd.Process.Kill()
+		p.stop()
 		_ = p.cmd.Wait()
 	}()
 	return p, nil
@@ -160,6 +199,8 @@ func (p *process) deny(ctx context.Context, m message) error {
 		response["result"] = map[string]string{"decision": "decline"}
 	case "item/permissions/requestApproval":
 		response["result"] = map[string]any{"permissions": map[string]any{}, "scope": "turn"}
+	case "mcpServer/elicitation/request":
+		response["result"] = map[string]any{"action": "decline", "content": nil}
 	default:
 		response["error"] = map[string]any{"code": -32601, "message": "Client request is not supported"}
 	}

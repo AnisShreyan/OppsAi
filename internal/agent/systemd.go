@@ -115,6 +115,45 @@ func (s systemd) Logs(ctx context.Context, unit string) (string, error) {
 	return command(ctx, "/usr/bin/journalctl", "--unit", unit, "--lines", "200", "--output", "short-iso", "--no-pager")
 }
 
+func (s systemd) Inspect(ctx context.Context, unit string) (platform.ServiceDiagnostic, error) {
+	if !unitName.MatchString(unit) || !s.units[unit] {
+		return platform.ServiceDiagnostic{}, ErrForbidden
+	}
+	raw, err := command(ctx, "/usr/bin/systemctl", "show",
+		"--property=Id,LoadState,ActiveState,SubState,Result,MainPID,ExecMainStatus", "--", unit)
+	if err != nil {
+		return platform.ServiceDiagnostic{}, err
+	}
+	fields := make(map[string]string, 7)
+	for line := range strings.SplitSeq(raw, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok && len(value) <= 256 {
+			fields[key] = value
+		}
+	}
+	if fields["Id"] != unit || fields["LoadState"] != "loaded" {
+		return platform.ServiceDiagnostic{}, ErrForbidden
+	}
+	pid, _ := strconv.Atoi(fields["MainPID"])
+	exit, _ := strconv.Atoi(fields["ExecMainStatus"])
+	return platform.ServiceDiagnostic{
+		Service:  platform.Service{Name: unit, Kind: "systemd", Status: fields["ActiveState"], PID: pid, Manageable: true},
+		SubState: fields["SubState"], Result: fields["Result"], ExitStatus: exit,
+	}, nil
+}
+
+func (s systemd) RestartFailed(ctx context.Context, unit string) error {
+	state, err := s.Inspect(ctx, unit)
+	if err != nil {
+		return err
+	}
+	if state.Status != "failed" {
+		return ErrForbidden
+	}
+	_, err = command(ctx, "/usr/bin/systemctl", "restart", "--no-ask-password", "--", unit)
+	return err
+}
+
 func (s systemd) Change(ctx context.Context, unit, action string) error {
 	if !unitName.MatchString(unit) || !s.units[unit] {
 		return ErrForbidden

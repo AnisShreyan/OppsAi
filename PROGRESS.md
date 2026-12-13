@@ -1,5 +1,32 @@
 # Verification and progress
 
+## Track E live-auth follow-up · 2026-12-14
+
+- Provisioned a separate disposable Ubuntu ARM64 systemd VM using the signed Track E fixture, Codex 0.172.0, bubblewrap and the Ubuntu bubblewrap AppArmor profile. Verified the fixture's OpenSSL signature and SHA-256 checksum, and confirmed that the signed dashboard was healthy.
+- Ran separate interactive guest checks using `/usr/local/lib/oppsai-live-auth.py device` as the nonroot dashboard identity and `/usr/local/lib/oppsai-live-auth.py platform` against the signed dashboard's authenticated loopback API. The device test obtained a new OpenAI challenge. The Platform test reached its hidden key prompt. The first pair of prompts timed out awaiting user input, so neither run completed a live inference turn. Both checks publish credential-free completion status. A subsequent Platform retry passed local key validation, connected through the installed dashboard, and attempted a live turn. OpenAI returned HTTP 401, and the dashboard audit recorded a failed turn and successful disconnect. The separate ChatGPT test was still awaiting the App Server's device authorization completion and had no streamed turn.
+
+## Track E diagnostics and recovery · 2026-12-14
+
+- Implemented optional Codex App Server access on branch `codex/track-e-diagnostics`, with isolated ephemeral profiles and conversations, bounded stdio JSON-RPC, a named read-only permission profile, streamed turns, cancellation, local credential status and a separate inference-verification flag. The model receives aggregate metrics and bounded single-unit diagnostic state. Management operations stay on the protected agent socket.
+- Extended the independent incident monitor to preserve active incidents through missing and transitional observations. Codex can return a structured recommendation for an exact allowlisted failed unit. A restart requires explicit approval from the issuing dashboard session and is rechecked by the agent immediately before dispatch. Optional `autoRestartUnits` uses the same agent and verification path, defaults to empty and persists one automatic attempt per incident with a 15-minute per-unit cooldown.
+- Generated the protocol schema with `codex app-server generate-json-schema --experimental --out /private/tmp/oppsai-track-e-schema`. Codex CLI 0.172.0 rejected the documented legacy `readOnly.access` payload at runtime. The integration now passes a named `permissions` profile for the thread and turn. The Linux host needs the official executable, bubblewrap and a compatible user namespace policy.
+- Ran an isolated stdio authentication probe on Ubuntu 24.04 ARM64 using `python3 -u /tmp/oppsai-e-auth-probe.py`. Device login returned a real OpenAI verification challenge and accepted cancellation. An independent process loaded the deliberately invalid test API key, reported account type `apiKey`, and received OpenAI HTTP 401 on its first turn. No eligible user completed interactive ChatGPT consent and no authorized Platform API key was available. Successful upstream inference remains pending for both paths.
+
+| Command | Result |
+| --- | --- |
+| `npm --prefix web ci --offline --cache /private/tmp/oppsai-track-b-npm`, `npm --prefix web run check`, `npm --prefix web run build` | Clean install and production build passed. Svelte reported zero errors or warnings. The npm package cache was used offline. |
+| `npm --prefix web test` | Nine tests passed using Chrome and loopback HTTP fixtures. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache go test -tags frontend ./...` and `GOCACHE=/private/tmp/oppsai-ui-gocache go vet -tags frontend ./...` | Passed on macOS ARM64. The default sandbox does not permit the test suites to bind the required loopback sockets. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache go test -race -tags frontend ./internal/ai ./internal/monitoring ./internal/operations ./internal/recovery` | All applicable race suites passed. The AI package is exercised by the disposable Linux acceptance harness. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOCACHE=/private/tmp/oppsai-ui-gocache go build -tags frontend ./cmd/oppsai ./cmd/oppsai-agent` | Linux AMD64 cross-build passed. |
+
+| `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-e-arm64-profile arm64` | Built and locally signed the ARM64 package. Both OpenSSL manifest verification and `sha256sum -c checksums.txt` passed in the guest. Archive SHA-256 was `f0f7e87d1b2382d4c019267cc848fdc981a9c47f95c0c1e4d7f9bec7c3d838ee`. |
+| `sudo env OPPSAI_DISPOSABLE_TEST=1 python3 -u track-e-smoke.py oppsai-track-e-arm64-profile /tmp/oppsai-e-codex` | Passed with the signed package on a fresh disposable Ubuntu 24.04 ARM64 systemd VM. The real App Server reached OpenAI and the dashboard disconnected after HTTP 401 from the dummy key. A deterministic App Server fixture verified streaming, chat reuse, typed metrics, shell approval denial, cancellation, subsequent turns and structured diagnosis. Actual systemd failures verified manual and automatic recovery, approval replay rejection, a failed restart reported as `restart_unconfirmed`, deduplication and no repeated automatic attempt after a dashboard restart. Data-preserving uninstall passed. |
+
+Ubuntu 24.04 required `bubblewrap` 0.9.0 and the distribution's `bwrap-userns-restrict` AppArmor profile. The acceptance VM used `apt-get install bubblewrap apparmor-profiles apparmor-utils`, installed the extra profile into `/etc/apparmor.d` and loaded it with `apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict`. The packaged systemd service ran without a hardening override. Earlier attempts identified a fixture listener startup race, the rejected legacy sandbox payload and the bubblewrap prerequisite. The successful run used the fixture's bounded listener retry and the named permission profile. Lima confirmed that all Track E test guests were stopped after acceptance. [Linux App Server prerequisites](https://learn.chatgpt.com/docs/sandboxing#prerequisites)
+
+
+
 ## Track D native Linux AMD64 acceptance · 2026-12-14
 
 - Built the Track D fixture with `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-d-native-amd64-fixture amd64`. OpenSSL verified the manifest signature, `sha256sum -c checksums.txt` verified the archive, and `file` identified both binaries as statically linked x86-64 Linux executables. Archive SHA-256 is `265d462ec17d1d5e1aa39243fa43b30733a68d54f005b4f7aac6975938880ff3`.
@@ -100,10 +127,10 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - No open defect is known in the completed ARM64 lifecycle checks.
 - Credentialed Codex inference, authorized personal-account verification, official signing, and public bootstrap hosting remain unverified or unconfigured.
-- Public DNS and ACME acceptance for the optional Caddy integration, SMTP, broader filesystem ownership operations, and restricted auto-healing remain pending.
+- Public DNS and ACME acceptance for the optional Caddy integration, SMTP, and broader filesystem ownership operations remain pending.
 
 ## Exact next steps
 
-1. Provision a trusted Codex App Server executable and an API key on a disposable host. Verify one streamed turn, diagnostic tool use, cancellation and expired credential handling. Validate remote ChatGPT eligibility independently before enabling personal account sign-in.
+1. Run the Track E smoke test with `--live-key` for successful streamed inference using an authorized Platform project key. Complete native device sign-in with an eligible ChatGPT account and verify a successful turn independently before enabling personal account sign-in.
 2. Run the Track D acceptance suite against an authorized staging ingress with public DNS and ACME.
 3. Configure the official signing key and bootstrap host after release gates pass. Local packages are under `dist/v0.1.0-alpha`.

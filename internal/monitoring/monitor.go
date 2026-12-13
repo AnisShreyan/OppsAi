@@ -68,14 +68,27 @@ func (m *Monitor) sample(parent context.Context, previous map[string]bool) {
 				if service.Kind == "systemd" && (service.Status == "running" || service.Status == "active") {
 					count++
 				}
-				if len(service.Name) > 128 || strings.ContainsAny(service.Name, "\r\n\x00") {
+				if service.Name == "" || len(service.Name) > 254 || strings.ContainsAny(service.Name, "\r\n\x00") {
 					continue
 				}
 				if service.Kind == "docker" {
+					switch service.Status {
+					case "exited", "dead", "running", "paused", "created":
+					default:
+						continue
+					}
 					observations = append(observations, incidents.Observation{
 						Key: "container/" + service.Name, Title: service.Name + " stopped", Severity: "warning", Active: service.Status == "exited" || service.Status == "dead",
 						Summary: "Docker reported a stopped container.",
 					})
+					continue
+				}
+				if service.Kind != "systemd" {
+					continue
+				}
+				switch service.Status {
+				case "failed", "active", "inactive", "running":
+				default:
 					continue
 				}
 				observations = append(observations, incidents.Observation{

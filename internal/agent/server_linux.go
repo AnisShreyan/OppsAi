@@ -275,6 +275,11 @@ func (s server) handle(ctx context.Context, conn *net.UnixConn) {
 		result.Services, err = s.discover(ctx)
 	case "change":
 		err = s.systemd.Change(ctx, req.Unit, req.Action)
+	case "inspect-service":
+		state, inspectErr := s.systemd.Inspect(ctx, req.Unit)
+		result.Service, err = &state, inspectErr
+	case "restart-failed-service":
+		err = s.systemd.RestartFailed(ctx, req.Unit)
 	case "logs":
 		result.Logs, err = s.systemd.Logs(ctx, req.Unit)
 	case "terminal":
@@ -307,7 +312,7 @@ func validRequest(req request) bool {
 		return req.Unit == "" && req.Action == "" && req.Path == ""
 	case "change":
 		return unitName.MatchString(req.Unit) && req.Action != "" && req.Path == ""
-	case "logs":
+	case "logs", "inspect-service", "restart-failed-service":
 		return unitName.MatchString(req.Unit) && req.Action == "" && req.Path == ""
 	case "terminal":
 		return req.Unit == "" && req.Action == "" && ValidTerminalPath(req.Path)

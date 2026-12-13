@@ -1,6 +1,11 @@
 package platform
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+var ErrServiceNotManageable = errors.New("service is outside the management allowlist or is not loaded")
 
 // Service is a service or process visible to the dashboard.
 type Service struct {
@@ -10,6 +15,19 @@ type Service struct {
 	Enabled    bool   `json:"enabled"`
 	Kind       string `json:"kind"`
 	Manageable bool   `json:"manageable"`
+}
+
+// ServiceDiagnostic is the bounded systemd state for one allowlisted unit.
+type ServiceDiagnostic struct {
+	Service
+	SubState   string `json:"subState"`
+	Result     string `json:"result"`
+	ExitStatus int    `json:"exitStatus"`
+}
+
+type RecoveryManager interface {
+	InspectService(context.Context, string) (ServiceDiagnostic, error)
+	RestartFailedService(context.Context, string) error
 }
 
 // ServiceManager defines the operations implemented by an init-system adapter.
