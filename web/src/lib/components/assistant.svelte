@@ -1,19 +1,21 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { ArrowUp, RefreshCw, Sparkles, Square, X } from '@lucide/svelte';
 	import { api, errorMessage, request, type AIStatus } from '../api';
+	import { readTurn } from '../assistant-stream';
 	import Button from './ui/button.svelte';
+	import State from './state.svelte';
 
-	let { open, draft = $bindable(), status, refresh, onclose, onconnected }: {
+	let { open, draft = $bindable(), status, aiError, checkingAI, refresh, onclose }: {
 		open: boolean;
 		draft: string;
 		status?: AIStatus;
-		refresh: () => Promise<void>;
+		aiError: string;
+		checkingAI: boolean;
+		refresh: () => Promise<AIStatus | undefined>;
 		onclose: () => void;
-		onconnected: () => void;
 	} = $props();
 	type Message = { id: number; role: 'user' | 'assistant'; text: string };
-	type TurnEvent = { type: string; text?: string; message?: string; threadId?: string; name?: string; status?: string };
 	let apiKey = $state('');
 	let messages = $state<Message[]>([]);
 	let events = $state<string[]>([]);
@@ -23,19 +25,37 @@
 	let stopping = $state(false);
 	let connecting = $state(false);
 	let failed = $state('');
+	let notice = $state('');
+	let conversation = $state<HTMLDivElement>();
+	let followOutput = true;
 	let controller: AbortController | undefined;
+	const promptTooLong = $derived(new TextEncoder().encode(draft.trim()).byteLength > 16000);
 
 	onDestroy(() => controller?.abort());
 
+	$effect(() => {
+		if (status?.connected === false) {
+			controller?.abort();
+			threadId = undefined;
+			messages = [];
+			events = [];
+		}
+	});
+
 	async function connect() {
+		if (connecting || !status?.available) return;
+		const key = apiKey.trim();
 		failed = '';
+		if (!key.startsWith('sk-') || /\s/.test(key)) {
+			failed = 'Enter an OpenAI API key.';
+			return;
+		}
 		connecting = true;
 		try {
-			const key = apiKey.trim();
 			apiKey = '';
 			await api('/ai/connect', 'POST', { apiKey: key });
-			await refresh();
-			onconnected();
+			const result = await refresh();
+			if (result && !result.connected) failed = 'The server did not confirm the AI connection.';
 		} catch (cause) {
 			failed = errorMessage(cause);
 		} finally {
@@ -44,13 +64,18 @@
 	}
 
 	async function stop() {
+		const active = controller;
+		if (!active || stopping) return;
 		stopping = true;
 		try {
 			await api('/ai/cancel', 'POST');
+			if (controller === active) {
+				active.abort();
+				notice = 'Cancellation requested.';
+			}
 		} catch (cause) {
 			failed = errorMessage(cause);
 		} finally {
-			controller?.abort();
 			stopping = false;
 		}
 	}
@@ -60,58 +85,50 @@
 		messages = [];
 		events = [];
 		failed = '';
+		notice = '';
 	}
 
-	function event(line: string, id: number) {
-		if (!line.trim()) return;
-		const item = JSON.parse(line) as TurnEvent;
-		if (item.threadId) threadId = item.threadId;
-		if (item.type === 'error') throw new Error(item.message ?? 'The provider encountered an error.');
-		const output = messages.find((message) => message.id === id);
-		if (!output) return;
-		if (item.type === 'delta' && item.text) output.text += item.text;
-		if (item.type === 'tool' && item.name) events = [...events.slice(-19), item.name + ' · ' + (item.status ?? 'updated')];
+	async function scrollToLatest() {
+		if (!followOutput) return;
+		await tick();
+		if (conversation && followOutput) conversation.scrollTop = conversation.scrollHeight;
 	}
 
 	async function send() {
 		const prompt = draft.trim();
-		if (!prompt || busy || !status?.connected) return;
+		if (!prompt || promptTooLong || busy || stopping || checkingAI || !status?.connected) return;
 		busy = true;
 		failed = '';
+		notice = '';
 		events = [];
 		draft = '';
 		const id = nextMessage + 1;
 		messages = [...messages, { id: nextMessage, role: 'user', text: prompt }, { id, role: 'assistant', text: '' }];
 		nextMessage += 2;
-		controller = new AbortController();
+		const active = new AbortController();
+		controller = active;
+		followOutput = true;
+		void scrollToLatest();
 		try {
 			const response = await request('/ai/turn', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
 				body: JSON.stringify({ prompt, threadId }),
-				signal: controller.signal
+				signal: active.signal
 			});
-			const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
-			if (!reader) throw new Error('The provider returned no event stream.');
-			let buffer = '';
-			try {
-				while (true) {
-					const { done, value } = await reader.read();
-					if (done) break;
-					buffer += value;
-					const lines = buffer.split('\n');
-					buffer = lines.pop() ?? '';
-					for (const line of lines) event(line, id);
-					if (buffer.length > 1024 * 1024) throw new Error('The provider returned an oversized event.');
-				}
-				event(buffer, id);
-			} finally {
-				await reader.cancel().catch(() => {});
-			}
-			if (!messages.find((message) => message.id === id)?.text) failed = 'The provider returned no response.';
+			const output = messages.find((message) => message.id === id);
+			await readTurn(response, (event) => {
+				if (event.type === 'thread') threadId = event.threadId;
+				if (event.type === 'delta' && output) output.text += event.text;
+				if (event.type === 'tool') events = [...events.slice(-19), event.name + ' · ' + (event.status ?? 'updated')];
+				void scrollToLatest();
+			});
+			if (!output?.text) failed = 'The provider returned no response.';
 		} catch (cause) {
-			if (!controller.signal.aborted) failed = errorMessage(cause);
-			if (status?.connected) await refresh();
+			if (!active.signal.aborted) {
+				failed = errorMessage(cause);
+				if (status?.connected) await refresh();
+			}
 		} finally {
 			busy = false;
 			controller = undefined;
@@ -127,10 +144,12 @@
 			<Button class="push icon-button" variant="ghost" aria-label="Close assistant" onclick={onclose}><X size={18} /></Button>
 		</div>
 
-		{#if !status?.connected}
+		{#if (checkingAI && !status) || aiError}
+			<div class="assistant-body"><State loading={checkingAI} error={aiError} retry={refresh} /></div>
+		{:else if !status?.connected}
 			<div class="assistant-body">
 				<h3>Connect OpenAI</h3>
-				<p class="muted">{status?.available ? 'Connect your OpenAI API key to use the assistant.' : status?.reason || 'Checking whether Codex App Server is available.'}</p>
+				<p class="muted">{status?.available ? 'Connect your OpenAI API key to use the assistant.' : status?.reason || 'Codex App Server is unavailable.'}</p>
 				{#if status?.available}
 					<form class="form" onsubmit={(event) => { event.preventDefault(); void connect(); }}>
 						<label>OpenAI API key <input bind:value={apiKey} type="password" autocomplete="off" required minlength="20" maxlength="512" /></label>
@@ -141,9 +160,11 @@
 				{/if}
 			</div>
 		{:else}
-			<div class="assistant-body assistant-conversation" aria-live="polite" aria-relevant="additions">
+			<div class="assistant-body assistant-conversation" bind:this={conversation} onscroll={() => {
+				if (conversation) followOutput = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 40;
+			}} aria-live="polite" aria-relevant="additions">
 				{#if messages.length}
-					<Button class="new-chat" variant="ghost" onclick={clear} disabled={busy}>New conversation</Button>
+					<Button class="new-chat" variant="ghost" onclick={clear} disabled={busy || stopping}>New conversation</Button>
 					{#each messages as message (message.id)}
 						{#if message.text}<div class:from-user={message.role === 'user'} class="message"><span class="sr-only">{message.role}</span>{message.text}</div>{/if}
 					{/each}
@@ -156,15 +177,17 @@
 			</div>
 			<form class="assistant-composer" onsubmit={(event) => { event.preventDefault(); void send(); }}>
 				<textarea aria-label="Message to assistant" placeholder="Message the assistant" bind:value={draft} maxlength="12000" rows="3"></textarea>
+				{#if promptTooLong}<p class="inline-error" role="alert">Messages must be at most 16,000 bytes.</p>{/if}
 				<div class="actions">
 					{#if busy}
-						<Button onclick={stop} disabled={stopping}><Square size={14} /> Stop</Button>
+						<Button onclick={stop} disabled={stopping}><Square size={14} /> {stopping ? 'Stopping…' : 'Stop'}</Button>
 					{:else}
-						<Button variant="primary" type="submit" disabled={!draft.trim()}><ArrowUp size={16} /> Send</Button>
+						<Button variant="primary" type="submit" disabled={!draft.trim() || promptTooLong || stopping || checkingAI}><ArrowUp size={16} /> Send</Button>
 					{/if}
 				</div>
 			</form>
 		{/if}
 		{#if failed}<p class="inline-error assistant-error" role="alert">{failed}</p>{/if}
+		{#if notice}<p class="inline-notice assistant-error" role="status">{notice}</p>{/if}
 	</aside>
 {/if}

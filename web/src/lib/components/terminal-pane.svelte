@@ -12,37 +12,53 @@
 	let fit: FitAddon | undefined;
 	let socket: WebSocket | undefined;
 	let status = $state('Connecting');
+	let disconnectReason = $state('');
 	let clipboardError = $state('');
+	const maxFrame = 64 * 1024;
 
 	$effect(() => {
 		if (active) requestAnimationFrame(() => fit?.fit());
 	});
 
 	function connect() {
+		disposeSocket();
 		terminal?.reset();
 		status = 'Connecting';
+		disconnectReason = '';
 		clipboardError = '';
 		socket = websocket('/terminal/ws' + pathParam(path));
 		socket.binaryType = 'arraybuffer';
 		socket.onopen = () => {
 			status = 'Connected';
-			fit?.fit();
+			if (active) fit?.fit();
 			resize();
 		};
 		socket.onmessage = ({ data }) => terminal?.write(typeof data === 'string' ? data : new Uint8Array(data));
-		socket.onclose = () => { status = 'Disconnected'; };
+		socket.onclose = ({ reason }) => {
+			if (status !== 'Connection failed') status = 'Disconnected';
+			disconnectReason = reason;
+		};
 		socket.onerror = () => { status = 'Connection failed'; };
 	}
 
+	function disposeSocket() {
+		if (!socket) return;
+		socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+		socket.close();
+		socket = undefined;
+	}
+
 	function resize() {
-		if (terminal && socket?.readyState === WebSocket.OPEN) {
+		if (terminal && terminal.cols >= 1 && terminal.cols <= 1000 && terminal.rows >= 1 && terminal.rows <= 1000 && socket?.readyState === WebSocket.OPEN) {
 			socket.send(JSON.stringify({ type: 'resize', cols: terminal.cols, rows: terminal.rows }));
 		}
 	}
 
 	function send(value: string | Uint8Array<ArrayBuffer>) {
-		if (socket?.readyState === WebSocket.OPEN) {
-			socket.send(typeof value === 'string' ? new TextEncoder().encode(value) : value);
+		if (socket?.readyState !== WebSocket.OPEN) return;
+		const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
+		for (let start = 0; start < bytes.length; start += maxFrame) {
+			socket.send(bytes.subarray(start, start + maxFrame));
 		}
 	}
 
@@ -58,9 +74,12 @@
 	}
 
 	async function paste() {
+		const activeSocket = socket;
 		clipboardError = '';
 		try {
-			terminal?.paste(await navigator.clipboard.readText());
+			const text = await navigator.clipboard.readText();
+			if (activeSocket !== socket || activeSocket?.readyState !== WebSocket.OPEN) return;
+			terminal?.paste(text);
 			terminal?.focus();
 		} catch (cause) {
 			clipboardError = errorMessage(cause);
@@ -101,7 +120,7 @@
 		connect();
 		return () => {
 			observer.disconnect();
-			socket?.close();
+			disposeSocket();
 			terminal?.dispose();
 		};
 	});
@@ -119,6 +138,7 @@
 			{/if}
 		</div>
 	</div>
+	{#if disconnectReason}<p class="terminal-error muted" role="status">{disconnectReason}</p>{/if}
 	{#if clipboardError}<p class="inline-error terminal-error" role="alert">{clipboardError}</p>{/if}
 	<div class="terminal-surface" bind:this={element}></div>
 </div>

@@ -43,10 +43,11 @@ export function setSessionToken(value?: string) {
 export async function request(path: string, init: RequestInit = {}) {
 	const method = init.method ?? 'GET';
 	const headers = new Headers(init.headers);
-	if (!['GET', 'HEAD'].includes(method) && sessionToken) headers.set('X-CSRF-Token', sessionToken);
+	const token = sessionToken;
+	if (!['GET', 'HEAD'].includes(method) && path !== '/login' && token) headers.set('X-CSRF-Token', token);
 	const response = await fetch('/api' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store' });
 	if (response.ok) return response;
-	if (response.status === 401 && path !== '/login' && path !== '/session') {
+	if (response.status === 401 && token && token === sessionToken && path !== '/login' && path !== '/session') {
 		window.dispatchEvent(new Event('oppsai-session-ended'));
 	}
 	const body: unknown = await response.json().catch(() => null);

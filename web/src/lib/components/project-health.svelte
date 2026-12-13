@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, errorMessage, formatDate } from '../api';
+	import { APIError, api, errorMessage, formatDate } from '../api';
 	import Button from './ui/button.svelte';
 	import State from './state.svelte';
 
@@ -21,6 +21,7 @@
 	let error = $state('');
 	let loading = $state(true);
 	let saving = $state(false);
+	let writeUnavailable = $state('');
 
 	const labels = { disabled: 'Disabled', pending: 'Awaiting first check', up: 'Healthy', down: 'Check failed' };
 
@@ -39,18 +40,21 @@
 	}
 
 	async function save() {
+		if (saving || loading || writeUnavailable) return;
 		saving = true;
 		error = '';
 		try {
 			health = await api<Health>(endpoint, 'PUT', { port, path });
 		} catch (cause) {
 			error = errorMessage(cause);
+			if (cause instanceof APIError && cause.status === 501) writeUnavailable = error;
 		} finally {
 			saving = false;
 		}
 	}
 
 	async function disable() {
+		if (saving || loading || writeUnavailable) return;
 		saving = true;
 		error = '';
 		try {
@@ -58,6 +62,7 @@
 			await load();
 		} catch (cause) {
 			error = errorMessage(cause);
+			if (cause instanceof APIError && cause.status === 501) writeUnavailable = error;
 		} finally {
 			saving = false;
 		}
@@ -77,11 +82,11 @@
 		<form class="form" onsubmit={(event) => { event.preventDefault(); void save(); }}>
 			<label>Local port <input type="number" bind:value={port} min="1024" max="65535" required /></label>
 			<label>HTTP path <input bind:value={path} maxlength="240" required /></label>
-			{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
+			{#if error || writeUnavailable}<p class="inline-error" role="alert">{error || writeUnavailable}</p>{/if}
 			<div class="actions">
-				<Button type="submit" variant="primary" disabled={saving || loading || (health.enabled && health.port === port && health.path === path)}>Save check</Button>
+				<Button type="submit" variant="primary" disabled={saving || loading || !!writeUnavailable || (health.enabled && health.port === port && health.path === path)}>Save check</Button>
 				<Button onclick={load} disabled={saving || loading}>Refresh status</Button>
-				{#if health.enabled}<Button onclick={disable} disabled={saving || loading}>Disable check</Button>{/if}
+				{#if health.enabled}<Button onclick={disable} disabled={saving || loading || !!writeUnavailable}>Disable check</Button>{/if}
 			</div>
 		</form>
 	{:else}

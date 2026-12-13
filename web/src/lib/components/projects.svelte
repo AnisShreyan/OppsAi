@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { ArrowLeft, Folder, FolderOpen, Plus, ScanSearch, Sparkles } from '@lucide/svelte';
-	import { api, errorMessage, formatDate, type Project, type ProjectSummary } from '../api';
+	import { APIError, api, errorMessage, formatDate, type Project, type ProjectSummary } from '../api';
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 	import State from './state.svelte';
@@ -10,7 +10,11 @@
 	import Deployment from './project-deployment.svelte';
 	import Health from './project-health.svelte';
 
-	let { onassist }: { onassist: (prompt: string) => void } = $props();
+	let { onassist, ondirty, onleave }: {
+		onassist: (prompt: string) => void;
+		ondirty: (dirty: boolean) => void;
+		onleave: () => boolean;
+	} = $props();
 	let projects = $state<Project[]>([]);
 	let project = $state<Project>();
 	let discovered = $state<ProjectSummary[]>();
@@ -23,13 +27,22 @@
 	let busy = $state(false);
 	let detail = $state('overview');
 	let formError = $state('');
-	let method = $state('empty');
+	const methods = [
+		{ id: 'empty', label: 'Create empty project' },
+		{ id: 'import', label: 'Import an existing directory' },
+		{ id: 'clone', label: 'Clone a Git repository' }
+	] as const;
+	type Method = (typeof methods)[number]['id'];
+	let method = $state<Method>();
 	let name = $state('');
 	let path = $state('');
 	const directoryPattern = /^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,63}$/.source;
 	let repository = $state('');
-	type Capabilities = { clone: boolean; deploy: boolean };
+	type Capabilities = Record<Method | 'deploy' | 'domains', boolean>;
 	let capabilities = $state<Capabilities>();
+	let capabilityError = $state('');
+	let checkingCapabilities = $state(true);
+	const creationAvailable = $derived(methods.some(({ id }) => capabilities?.[id]));
 	const deploymentAvailable = $derived(capabilities?.deploy === true && project?.runtime === 'static');
 	const views = $derived(deploymentAvailable ? ['overview', 'files', 'terminal', 'health', 'deployment'] : ['overview', 'files', 'terminal', 'health']);
 
@@ -47,8 +60,21 @@
 
 	onMount(() => {
 		void load();
-		void api<Capabilities>('/projects/capabilities').then((result) => { capabilities = result; }).catch(() => {});
+		void loadCapabilities();
 	});
+
+	async function loadCapabilities() {
+		checkingCapabilities = true;
+		capabilityError = '';
+		try {
+			capabilities = await api<Capabilities>('/projects/capabilities');
+		} catch (cause) {
+			capabilities = undefined;
+			capabilityError = errorMessage(cause);
+		} finally {
+			checkingCapabilities = false;
+		}
+	}
 
 	async function scan() {
 		scanning = true;
@@ -63,25 +89,34 @@
 	}
 
 	function add(candidate?: ProjectSummary) {
+		const selected = candidate ? 'import' : methods.find(({ id }) => capabilities?.[id])?.id;
+		if (!selected || !capabilities?.[selected]) return;
 		name = candidate?.name ?? '';
 		path = candidate?.path ?? '';
-		method = candidate ? 'import' : 'empty';
+		method = selected;
 		repository = '';
 		formError = '';
 		dialog = true;
 	}
 
 	async function create() {
+		if (busy || !method || !capabilities?.[method]) return;
+		const selectedMethod = method;
+		if (new TextEncoder().encode(name.trim()).byteLength > 100) {
+			formError = 'Project names must be at most 100 bytes.';
+			return;
+		}
 		busy = true;
 		formError = '';
 		try {
-			project = await api<Project>('/projects', 'POST', { name, path, method, ...(method === 'clone' ? { repository } : {}) });
+			project = await api<Project>('/projects', 'POST', { name, path, method: selectedMethod, ...(selectedMethod === 'clone' ? { repository } : {}) });
 			detail = 'overview';
 			dialog = false;
 			await load();
 			if (discovered) await scan();
 		} catch (cause) {
 			formError = errorMessage(cause);
+			if (capabilities && cause instanceof APIError && cause.status === 501) capabilities[selectedMethod] = false;
 		} finally {
 			busy = false;
 		}
@@ -103,14 +138,14 @@
 
 {#if project}
 	<div class="toolbar">
-		<Button variant="ghost" onclick={() => project = undefined}><ArrowLeft size={16} /> All projects</Button>
+		<Button variant="ghost" onclick={() => { if (onleave()) project = undefined; }}><ArrowLeft size={16} /> All projects</Button>
 		<Button class="push" onclick={() => onassist('Help me administer the project ' + project?.name + ' at ' + project?.path + '.')}><Sparkles size={16} /> Project assistance</Button>
 	</div>
 	<section>
 		<h2 class="project-heading">{project.name}</h2>
 		<div class="tab-strip" aria-label="Project views">
 			{#each views as view (view)}
-				<Button variant="ghost" aria-pressed={detail === view} onclick={() => detail = view}>{view[0].toUpperCase() + view.slice(1)}</Button>
+				<Button variant="ghost" aria-pressed={detail === view} onclick={() => { if (detail !== view && onleave()) detail = view; }}>{view[0].toUpperCase() + view.slice(1)}</Button>
 			{/each}
 		</div>
 		{#if detail === 'overview'}
@@ -122,7 +157,7 @@
 			{#if !deploymentAvailable}<p class="support-note">Snapshot deployment is available only for static projects on configured hosts.</p>{/if}
 			<p class="support-note">Environment variables, custom domains and SSL controls are unavailable in this build.</p>
 		{:else if detail === 'files'}
-			<Files initialPath={project.path} {onassist} />
+			<Files initialPath={project.path} {onassist} {ondirty} />
 		{:else if detail === 'terminal'}
 			<Terminal initialPath={project.path} />
 		{:else if detail === 'health'}
@@ -135,8 +170,15 @@
 	<div class="toolbar">
 		<Button onclick={scan} disabled={scanning || loading}><ScanSearch size={17} /> Discover projects</Button>
 		<Button class="push" onclick={() => onassist('Help me plan a new project on this VPS. Ask for the intended runtime and requirements.')}><Sparkles size={16} /> Plan with AI</Button>
-		<Button variant="primary" onclick={() => add()}><Plus size={17} /> Add project</Button>
+		<Button variant="primary" onclick={() => add()} disabled={!creationAvailable}><Plus size={17} /> Add project</Button>
 	</div>
+	{#if checkingCapabilities}
+		<p class="support-note" role="status">Checking project capabilities…</p>
+	{:else if capabilityError}
+		<State error={capabilityError} retry={loadCapabilities} />
+	{:else if !creationAvailable}
+		<p class="support-note">Project registration is unavailable on this host.</p>
+	{/if}
 	<State {loading} {error} empty={!projects.length ? 'No projects registered.' : undefined} retry={load} />
 	{#if !loading && !error && projects.length}
 		<div class="table-panel">
@@ -165,7 +207,7 @@
 						<li>
 							<FolderOpen size={19} />
 							<div><strong>{item.name}</strong><div class="mono muted">{item.path} · {item.runtime}</div></div>
-							<Button class="push" onclick={() => add(item)}>Import</Button>
+							<Button class="push" onclick={() => add(item)} disabled={capabilities?.import !== true}>Import</Button>
 						</li>
 					{/each}
 				</ul>
@@ -174,17 +216,16 @@
 	{/if}
 {/if}
 
-<Dialog open={dialog} title="Add project" onclose={() => { if (!busy) dialog = false; }}>
+<Dialog open={dialog} title="Add project" onclose={() => { dialog = false; }} locked={busy}>
 	<form class="form" onsubmit={(event) => { event.preventDefault(); void create(); }}>
 		<label>Method
 			<select bind:value={method}>
-				<option value="empty">Create empty project</option>
-				<option value="import">Import an existing directory</option>
-				<option value="clone" disabled={!capabilities?.clone}>Clone a Git repository</option>
+				{#each methods as { id, label } (id)}
+					<option value={id} disabled={capabilities?.[id] !== true}>{label}</option>
+				{/each}
 			</select>
 		</label>
-		{#if !capabilities?.clone}<p class="support-note">Git clone is unavailable. Create a project, then upload files from its Files tab.</p>{/if}
-		<label>Project name <input bind:value={name} required maxlength="120" /></label>
+		<label>Project name <input bind:value={name} required maxlength="100" /></label>
 		<label>Project directory
 			<input bind:value={path} required maxlength="64" pattern={directoryPattern} placeholder="my-project" />
 		</label>
@@ -192,7 +233,7 @@
 		{#if formError}<p class="inline-error" role="alert">{formError}</p>{/if}
 		<div class="actions">
 			<Button onclick={() => dialog = false} disabled={busy}>Cancel</Button>
-			<Button type="submit" variant="primary" disabled={busy}>{busy ? 'Adding…' : 'Add project'}</Button>
+			<Button type="submit" variant="primary" disabled={busy || !method || capabilities?.[method] !== true}>{busy ? 'Adding…' : 'Add project'}</Button>
 		</div>
 	</form>
 </Dialog>

@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { extname, join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const dist = fileURLToPath(new URL('../dist/', import.meta.url));
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+const stamp = '2026-12-13T10:00:00Z';
+const session = { username: 'operator', csrf: 'test-csrf', expiresAt: new Date(Date.now() + 3600000).toISOString(), onboarding: false };
+const settings = { dashboardName: 'OppsAi test host', onboarding: false, hostname: 'test-host', version: 'test' };
+const disconnected = { available: true, connected: false, personalAccountAvailable: false };
+const overview = {
+	hostname: 'test-host', distribution: 'Linux', uptimeSeconds: 120,
+	cpuPercent: null, ramPercent: 30, diskPercent: 20, networkReceived: 100, networkSent: 200,
+	runningServices: 1, projects: 0, activeIncidents: 0
+};
+
+let browser, server, origin;
+
+before(async () => {
+	await readFile(join(dist, 'index.html'));
+	browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
+	server = createServer(async (request, response) => {
+		const pathname = new URL(request.url, 'http://localhost').pathname;
+		const file = join(dist, pathname === '/' ? 'index.html' : pathname);
+		try {
+			const body = await readFile(file);
+			response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }).end(body);
+		} catch {
+			response.writeHead(404).end();
+		}
+	});
+	await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+	origin = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+	await browser?.close();
+	if (server?.listening) await new Promise((resolve) => server.close(resolve));
+});
+
+async function dashboard(t, handlers = {}, options = {}) {
+	const context = await browser.newContext(options);
+	t.after(() => context.close());
+	const page = await context.newPage();
+	page.setDefaultTimeout(5000);
+	const errors = [];
+	const requests = [];
+	page.on('pageerror', (error) => errors.push(error.message));
+	t.after(() => assert.deepEqual(errors, []));
+	const routes = {
+		'GET /api/session': () => ({ json: session }),
+		'GET /api/settings': () => ({ json: settings }),
+		'GET /api/overview': () => ({ json: overview }),
+		'GET /api/ai/status': () => ({ json: disconnected }),
+		...handlers
+	};
+	await page.route('**/api/**', async (route) => {
+		const request = route.request();
+		const url = new URL(request.url());
+		const key = `${request.method()} ${url.pathname}`;
+		const input = { url, csrf: request.headers()['x-csrf-token'], body: request.postData() };
+		requests.push({ key, ...input });
+		const result = await routes[key]?.(input);
+		await route.fulfill(result ?? { status: 404, json: { error: `No test fixture for ${key}` } });
+	});
+	return { page, requests };
+}
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const heading = (page, name) => page.getByRole('heading', { name, exact: true });
+const visible = (locator) => locator.waitFor({ state: 'visible' });
+const problem = (message, status = 503) => ({ status, json: { error: message } });
+const json = (body) => ({ json: body });
+const empty = { status: 204 };
+
+test('recovers session lookup, signs in, completes onboarding, rotates CSRF, and signs out', async (t) => {
+	let current, lookups = 0;
+	const { page, requests } = await dashboard(t, {
+		'GET /api/session': () => ++lookups === 1 ? problem('Session lookup unavailable') : current ? json(current) : problem('Signed out', 401),
+		'POST /api/login': ({ body }) => {
+			if (JSON.parse(body).password !== 'correct password') return problem('Invalid credentials', 401);
+			current = { ...session, onboarding: true };
+			return json(current);
+		},
+		'PUT /api/settings': ({ body }) => {
+			current = { ...current, ...JSON.parse(body) };
+			return json({ ...settings, ...JSON.parse(body) });
+		},
+		'PUT /api/username': ({ body }) => {
+			current = { ...current, username: JSON.parse(body).username, csrf: 'rotated-csrf' };
+			return json(current);
+		},
+		'GET /api/sessions': () => json([{ id: 'other-session', createdAt: stamp, expiresAt: stamp, current: false }]),
+		'GET /api/audit': () => json([]),
+		'POST /api/logout': () => { current = undefined; return empty; }
+	});
+	await page.goto(origin + '/#settings');
+	await visible(page.getByText('Session lookup unavailable', { exact: true }));
+	await button(page, 'Try again').click();
+	await page.getByLabel('Username', { exact: true }).fill('operator');
+	await page.getByLabel('Password', { exact: true }).fill('incorrect password');
+	await button(page, 'Sign in').click();
+	await visible(page.getByText('Invalid credentials', { exact: true }));
+	await page.getByLabel('Password', { exact: true }).fill('correct password');
+	await button(page, 'Sign in').click();
+	await visible(heading(page, 'Set up AI assistance'));
+	await button(page, 'Skip for now').click();
+	await page.getByRole('dialog').waitFor({ state: 'hidden' });
+	await page.reload();
+	await visible(heading(page, 'Settings'));
+	await visible(page.getByText('No audit entries.', { exact: true }));
+	const rename = page.getByRole('region', { name: 'Change username' });
+	await rename.getByLabel('New username').fill('new-operator');
+	await rename.getByLabel('Current password').fill('correct password');
+	await button(rename, 'Change username').click();
+	await visible(page.getByText('Username changed.', { exact: true }));
+	await button(page, 'new-operator').click();
+	await button(page, 'Sign out').click();
+	await visible(heading(page, 'Sign in'));
+	assert.equal(requests.find(({ key }) => key === 'PUT /api/settings').csrf, session.csrf);
+	assert.equal(requests.find(({ key }) => key === 'POST /api/logout').csrf, 'rotated-csrf');
+});
+
+test('honors project capabilities, retries the project directory, and preserves edited file bytes', async (t) => {
+	let capabilityAttempts = 0, directoryAttempts = 0;
+	const project = { id: 'p1', name: 'Example site', path: 'example', runtime: 'static', createdAt: stamp };
+	const entry = { name: 'notes.txt', path: 'example/notes.txt', type: 'file', size: 13, mode: '0644', modifiedAt: stamp };
+	const { page, requests } = await dashboard(t, {
+		'GET /api/projects': () => json([]),
+		'GET /api/projects/capabilities': () => ++capabilityAttempts === 1 ? problem('Capabilities unavailable') : json({ empty: false, import: true, clone: false, deploy: true, domains: false }),
+		'GET /api/projects/discover': () => json([project]),
+		'POST /api/projects': () => json(project),
+		'GET /api/projects/p1/health': () => json({ enabled: false, status: 'disabled' }),
+		'PUT /api/projects/p1/health': ({ body }) => json({ ...JSON.parse(body), enabled: true, status: 'pending' }),
+		'GET /api/projects/p1/deployment': () => json({}),
+		'POST /api/projects/p1/deployment': () => json({ active: 'v1', url: 'https://static.example.test/p/p1/' }),
+		'GET /api/files': ({ url }) => url.searchParams.get('path') !== 'example' || ++directoryAttempts === 1 ? problem('Workspace path unavailable') : json([entry]),
+		'GET /api/files/content': () => ({ contentType: 'application/octet-stream', body: 'first\r\nlast\r\n' }),
+		'PUT /api/files/content': () => empty,
+		'POST /api/files/operations': ({ body }) => JSON.parse(body).action === 'create' ? empty : problem('File operations unavailable', 501)
+	});
+	await page.goto(origin + '/#projects');
+	await visible(page.getByText('Capabilities unavailable', { exact: true }));
+	assert.equal(await button(page, 'Add project').isDisabled(), true);
+	await button(page, 'Try again').click();
+	await button(page, 'Discover projects').click();
+	await button(page, 'Import').click();
+	assert.equal(await page.getByLabel('Method').inputValue(), 'import');
+	assert.equal(await page.getByLabel('Method').locator('option[value="clone"]').isDisabled(), true);
+	await button(page.getByRole('dialog'), 'Add project').click();
+	await visible(heading(page, project.name));
+	await button(page, 'Health').click();
+	await page.getByLabel('Local port').fill('3000');
+	await button(page, 'Save check').click();
+	await visible(page.getByText('Awaiting first check', { exact: true }));
+	await button(page, 'Deployment').click();
+	await button(page, 'Deploy snapshot').click();
+	await visible(page.getByText('Static snapshot published.', { exact: true }));
+	assert.equal(await page.getByRole('link', { name: 'Open site' }).getAttribute('href'), 'https://static.example.test/p/p1/');
+	await button(page, 'Files').click();
+	await visible(page.getByText('Workspace path unavailable', { exact: true }));
+	assert.equal(await button(page, 'New file').isDisabled(), true);
+	await button(page, 'Try again').click();
+	await button(page, 'notes.txt').click();
+	const editor = page.getByRole('textbox', { name: 'notes.txt editor' });
+	await editor.press('Home');
+	await editor.press('X');
+	page.once('dialog', (dialog) => dialog.dismiss());
+	await button(page, 'Overview').click();
+	await visible(editor);
+	page.once('dialog', (dialog) => dialog.dismiss());
+	await page.getByRole('link', { name: 'Overview', exact: true }).click();
+	await page.waitForURL('**/#projects');
+	await visible(editor);
+	await button(page, 'Save file').click();
+	await visible(page.getByText('File saved.', { exact: true }));
+	assert.equal(requests.find(({ key }) => key === 'PUT /api/files/content').body, 'Xfirst\r\nlast\r\n');
+	await button(page, 'Back to files').click();
+	await button(page, 'New file').click();
+	let dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Name', { exact: true }).fill(' draft.txt');
+	await button(dialog, 'New file').click();
+	await visible(page.getByText('File created.', { exact: true }));
+	assert.deepEqual(JSON.parse(requests.find(({ key }) => key === 'POST /api/files/operations').body), { action: 'create', path: 'example/ draft.txt' });
+	await button(page, 'New folder').click();
+	await dialog.getByLabel('Name', { exact: true }).fill('assets');
+	await button(dialog, 'New folder').click();
+	await visible(dialog.getByRole('alert'));
+	assert.equal(await button(dialog, 'New folder').isDisabled(), true);
+	await button(dialog, 'Cancel').click();
+	assert.equal(await button(page, 'New folder').isDisabled(), true);
+	assert.equal(requests.filter(({ key }) => key === 'GET /api/files').every(({ url }) => url.searchParams.get('path') === 'example'), true);
+});
+
+test('reports live-metrics disconnection and exchanges binary terminal data after reconnecting', async (t) => {
+	const { page } = await dashboard(t, {}, { viewport: { width: 350, height: 760 } });
+	let metrics, attempts = 0;
+	const terminalInput = [];
+	await page.routeWebSocket('**/api/overview/ws', (socket) => {
+		metrics = socket;
+		socket.send(JSON.stringify(overview));
+	});
+	await page.routeWebSocket('**/api/terminal/ws?path=*', (socket) => {
+		if (++attempts === 1) {
+			void socket.close({ code: 1013, reason: 'Linux terminal is unavailable' });
+			return;
+		}
+		socket.onMessage((message) => terminalInput.push(message));
+		socket.send(Buffer.from('test shell ready'));
+	});
+	await page.goto(origin);
+	await visible(page.getByText('Live updates', { exact: true }));
+	await metrics.close({ code: 1001 });
+	await visible(page.getByText('Live updates disconnected', { exact: true }));
+	await button(page, 'Open navigation').click();
+	await page.getByRole('link', { name: 'Terminal' }).click();
+	await visible(page.getByText('Linux terminal is unavailable', { exact: true }));
+	await button(page, 'Reconnect').click();
+	await visible(page.getByText('Connected', { exact: true }));
+	await page.locator('.xterm-helper-textarea').press('a');
+	const deadline = Date.now() + 5000;
+	while (!terminalInput.some((frame) => Buffer.isBuffer(frame)) && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	assert.ok(terminalInput.some((frame) => typeof frame === 'string' && JSON.parse(frame).type === 'resize'));
+	assert.ok(terminalInput.some((frame) => Buffer.isBuffer(frame) && frame.toString() === 'a'));
+});
+
+test('limits service controls to manageable units and requires a fresh verified recovery', async (t) => {
+	let approved = 0, reviewed = 0;
+	const incident = { id: 'i1', title: 'Service failed', status: 'active', severity: 'high', summary: 'Observed failed unit', service: 'demo.service', firstSeen: stamp, lastSeen: stamp };
+	const { page, requests } = await dashboard(t, {
+		'GET /api/services': () => json([
+			{ name: 'demo.service', status: 'failed', kind: 'systemd', manageable: true },
+			{ name: 'restricted.service', status: 'running', kind: 'systemd', manageable: false }
+		]),
+		'GET /api/services/demo.service/logs': () => json({ logs: 'Observed failed unit' }),
+		'GET /api/incidents': () => json([{ ...incident, status: approved >= 2 ? 'resolved' : 'active' }]),
+		'POST /api/incidents/i1/recovery': () => json({ id: `plan${++reviewed}`, incidentId: 'i1', service: incident.service, action: 'restart', observedStatus: 'failed', expiresAt: new Date(Date.now() + 60000).toISOString(), evidence: 'Observed failed unit', risk: 'Brief downtime' }),
+		'POST /api/incidents/i1/recovery/plan1/approve': () => { approved++; return problem('Restart could not be verified', 502); },
+		'POST /api/incidents/i1/recovery/plan2/approve': () => { approved++; return json({ status: 'verified', service: incident.service, observedStatus: 'active', verifiedAt: stamp }); }
+	});
+	await page.goto(origin + '/#services');
+	await visible(page.getByText('restricted.service', { exact: true }));
+	const restricted = page.getByRole('row').filter({ hasText: 'restricted.service' });
+	assert.equal(await button(restricted, 'Logs').count(), 0);
+	assert.equal(await restricted.getByRole('combobox').count(), 0);
+	await button(page, 'Logs').click();
+	await visible(page.getByText('Observed failed unit', { exact: true }));
+	await button(page, 'Close dialog').click();
+	await page.getByRole('link', { name: 'Incidents' }).click();
+	await button(page, 'Review restart').click();
+	await visible(page.getByText('Brief downtime', { exact: false }));
+	assert.equal(requests.some(({ key }) => key.endsWith('/approve')), false);
+	await button(page, 'Approve restart').click();
+	await visible(page.getByText('Restart could not be verified', { exact: true }));
+	await button(page, 'Close').click();
+	await button(page, 'Review restart').click();
+	await button(page, 'Approve restart').click();
+	await visible(page.getByText('Restart verified for', { exact: false }));
+	await button(page, 'Done').click();
+	await visible(page.getByText('resolved', { exact: true }));
+	assert.equal(requests.find(({ key }) => key.endsWith('/plan2/approve')).body, '{"confirmed":true}');
+});
+
+test('completes onboarding after provider connection and handles a truncated assistant turn', async (t) => {
+	let connected = false, turns = 0;
+	const { page, requests } = await dashboard(t, {
+		'GET /api/session': () => json({ ...session, onboarding: true }),
+		'GET /api/ai/status': () => json({ ...disconnected, connected }),
+		'POST /api/ai/connect': () => { connected = true; return empty; },
+		'PUT /api/settings': () => json(settings),
+		'POST /api/ai/turn': () => ({
+			contentType: 'application/x-ndjson',
+			body: ++turns === 1
+				? '{"type":"thread","threadId":"test-thread"}\n{"type":"delta","text":"Observed service status"}\n{"type":"done"}\n'
+				: '{"type":"delta","text":"Partial answer"}\n'
+		})
+	});
+	await page.goto(origin);
+	await button(page, 'Configure OpenAI API key').click();
+	assert.equal(requests.some(({ key }) => key === 'PUT /api/settings'), false);
+	await page.getByLabel('OpenAI API key').fill('sk-test-credential-for-fixture');
+	await button(page, 'Connect API key').click();
+	const input = page.getByRole('textbox', { name: 'Message to assistant' });
+	await input.fill('Check service status');
+	await button(page, 'Send').click();
+	await visible(page.getByText('Observed service status', { exact: false }));
+	await input.fill('Show more detail');
+	await button(page, 'Send').click();
+	await visible(page.getByText('The connection ended before the provider completed the response.', { exact: true }));
+	assert.equal(requests.find(({ key }) => key === 'PUT /api/settings').body, '{"onboarding":false}');
+	assert.deepEqual(JSON.parse(requests.filter(({ key }) => key === 'POST /api/ai/turn')[1].body), { prompt: 'Show more detail', threadId: 'test-thread' });
+});
+
+test('keeps an assistant turn active when cancellation fails and aborts after the backend accepts it', async (t) => {
+	const pendingTurn = Promise.withResolvers();
+	let cancelAttempts = 0;
+	const { page } = await dashboard(t, {
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true }),
+		'POST /api/ai/turn': () => pendingTurn.promise,
+		'POST /api/ai/cancel': () => ++cancelAttempts === 1 ? problem('Could not cancel the turn') : empty
+	});
+	try {
+		await page.goto(origin);
+		await button(page, 'AI assistant').click();
+		await page.getByRole('textbox', { name: 'Message to assistant' }).fill('Check service status');
+		await button(page, 'Send').click();
+		await button(page, 'Stop').click();
+		await visible(page.getByText('Could not cancel the turn', { exact: true }));
+		await visible(page.getByText('Response in progress…', { exact: true }));
+		await button(page, 'Stop').click();
+		await visible(page.getByText('Cancellation requested.', { exact: true }));
+		await page.getByText('Response in progress…', { exact: true }).waitFor({ state: 'hidden' });
+	} finally {
+		pendingTurn.resolve(problem('Test ended', 499));
+	}
+});

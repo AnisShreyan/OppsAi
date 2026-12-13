@@ -35,7 +35,9 @@
 	let error = $state('');
 	let notice = $state('');
 	let loading = $state(true);
+	let sessionError = $state('');
 	let signingIn = $state(false);
+	let signingOut = $state(false);
 	let name = $state('OppsAi');
 	let navigation = $state(false);
 	let accountMenu = $state(false);
@@ -43,17 +45,39 @@
 	let assistant = $state(false);
 	let draft = $state('');
 	let status = $state<AIStatus>();
+	let aiError = $state('');
+	let checkingAI = $state(false);
 	let onboarding = $state(false);
+	let configuringAI = $state(false);
 	let onboardingError = $state('');
 	let onboardingBusy = $state(false);
 	let generation = 0;
+	let aiRequest = 0;
+	let editorDirty = $state(false);
 	let pageInfo = $derived(nav.find((item) => item.id === page) ?? nav[0]);
 
 	function syncPage() {
 		const id = window.location.hash.slice(1);
-		page = nav.find((item) => item.id === id)?.id ?? 'overview';
+		const next = nav.find((item) => item.id === id)?.id ?? 'overview';
+		if (page !== next && !confirmLeavingEditor()) {
+			window.location.replace('#' + page);
+			return;
+		}
+		page = next;
 		navigation = false;
 		accountMenu = false;
+	}
+
+	function confirmLeavingEditor() {
+		if (editorDirty && !window.confirm('Discard unsaved changes?')) return false;
+		editorDirty = false;
+		return true;
+	}
+
+	function protectUnsaved(event: BeforeUnloadEvent) {
+		if (!editorDirty) return;
+		event.preventDefault();
+		event.returnValue = true;
 	}
 
 	function setTheme(value: string) {
@@ -69,9 +93,15 @@
 		assistant = false;
 		draft = '';
 		onboarding = false;
+		configuringAI = false;
 		onboardingError = '';
+		onboardingBusy = false;
 		status = undefined;
+		aiError = '';
+		checkingAI = false;
+		editorDirty = false;
 		accountMenu = false;
+		error = '';
 		name = 'OppsAi';
 	}
 
@@ -85,15 +115,31 @@
 		notice = 'Your session ended. Sign in again to continue.';
 	}
 
+	$effect(() => {
+		const deadline = Date.parse(session?.expiresAt ?? '');
+		if (!Number.isFinite(deadline)) return;
+		const timer = setTimeout(expired, Math.max(0, deadline - Date.now()));
+		return () => clearTimeout(timer);
+	});
+
 	async function refreshAI() {
 		const current = generation;
+		const id = ++aiRequest;
+		checkingAI = true;
+		aiError = '';
 		try {
 			const value = await api<AIStatus>('/ai/status');
-			if (current === generation) status = value;
-		} catch (cause) {
-			if (current === generation) {
-				status = { available: false, connected: false, personalAccountAvailable: false, reason: errorMessage(cause) };
+			if (current === generation && id === aiRequest) {
+				status = value;
+				return value;
 			}
+		} catch (cause) {
+			if (current === generation && id === aiRequest) {
+				status = undefined;
+				aiError = errorMessage(cause);
+			}
+		} finally {
+			if (current === generation && id === aiRequest) checkingAI = false;
 		}
 	}
 
@@ -112,12 +158,12 @@
 
 	async function checkSession() {
 		loading = true;
-		error = '';
+		sessionError = '';
 		try {
 			const value = await api<Session>('/session');
 			void signedIn(value);
 		} catch (cause) {
-			if (!(cause instanceof APIError && cause.status === 401)) error = errorMessage(cause);
+			if (!(cause instanceof APIError && cause.status === 401)) sessionError = errorMessage(cause);
 		} finally {
 			loading = false;
 		}
@@ -138,6 +184,7 @@
 	});
 
 	async function login() {
+		if (signingIn) return;
 		signingIn = true;
 		error = '';
 		try {
@@ -152,13 +199,17 @@
 	}
 
 	async function logout() {
+		if (signingOut || (editorDirty && !window.confirm('Discard unsaved changes and sign out?'))) return;
+		signingOut = true;
 		error = '';
 		try {
 			await api('/logout', 'POST');
 			sessionEnded();
 			notice = 'You signed out.';
 		} catch (cause) {
-			error = errorMessage(cause);
+			if (session) error = errorMessage(cause);
+		} finally {
+			signingOut = false;
 		}
 	}
 
@@ -167,21 +218,42 @@
 		assistant = true;
 	}
 
-	async function finishOnboarding(openAssistant = false) {
-		if (!session) return;
+	function configureAssistant() {
+		configuringAI = true;
+		onboarding = false;
+		assist();
+	}
+
+	function closeAssistant() {
+		assistant = false;
+		if (configuringAI && session?.onboarding) onboarding = true;
+	}
+
+	async function refreshAssistant() {
+		const result = await refreshAI();
+		if (result?.connected && configuringAI && !onboarding && session?.onboarding) void finishOnboarding();
+		return result;
+	}
+
+	async function finishOnboarding() {
+		if (!session || onboardingBusy) return;
 		const current = generation;
 		onboardingBusy = true;
 		onboardingError = '';
 		try {
-			await api('/settings', 'PUT', { onboarding: false });
+			const result = await api<Settings>('/settings', 'PUT', { onboarding: false });
 			if (current !== generation) return;
-			session.onboarding = false;
+			if (result.onboarding !== false) throw new Error('The server did not confirm that onboarding was completed.');
+			applySession({ ...session, onboarding: false });
 			onboarding = false;
-			if (openAssistant) assist();
+			configuringAI = false;
 		} catch (cause) {
-			onboardingError = errorMessage(cause);
+			if (current === generation) {
+				onboardingError = errorMessage(cause);
+				onboarding = true;
+			}
 		} finally {
-			onboardingBusy = false;
+			if (current === generation) onboardingBusy = false;
 		}
 	}
 </script>
@@ -190,6 +262,8 @@
 	<title>{session ? pageInfo.label + ' · ' + name : 'Sign in · OppsAi'}</title>
 	<meta name="description" content="OppsAi VPS management dashboard" />
 </svelte:head>
+
+<svelte:window onbeforeunload={protectUnsaved} />
 
 {#if loading}
 	<main class="auth-page"><State loading /></main>
@@ -204,13 +278,21 @@
 			<div class="brand auth-brand"><span class="brand-icon"><Server size={20} /></span><strong>OppsAi</strong></div>
 			<h1 id="sign-in-heading">Sign in</h1>
 			<p>Access your VPS dashboard.</p>
-			<form class="form" onsubmit={(event) => { event.preventDefault(); void login(); }}>
-				<label>Username <input bind:value={username} autocomplete="username" required /></label>
-				<label>Password <input bind:value={password} autocomplete="current-password" type="password" required /></label>
-				{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
-				{#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
-				<Button type="submit" variant="primary" disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'}</Button>
-			</form>
+			{#if sessionError}
+				<State error={sessionError} retry={checkSession} />
+			{:else}
+				<form class="form" onsubmit={(event) => { event.preventDefault(); void login(); }}>
+					<label>Username <input bind:value={username} autocomplete="username" required /></label>
+					<label>Password <input bind:value={password} autocomplete="current-password" type="password" required /></label>
+					{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
+					{#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
+					<Button type="submit" variant="primary" disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'}</Button>
+				</form>
+				<details class="sign-in-help">
+					<summary>Set up or reset access</summary>
+					<p>On the VPS, use <code>oppsai setup</code> or <code>oppsai password-reset</code> as the OppsAi service account.</p>
+				</details>
+			{/if}
 		</section>
 	</main>
 {:else}
@@ -230,7 +312,7 @@
 			<div class="sidebar-account">
 				{#if accountMenu}
 					<div class="account-menu">
-						<Button variant="ghost" onclick={logout}><LogOut size={16} /> Sign out</Button>
+						<Button variant="ghost" onclick={logout} disabled={signingOut}><LogOut size={16} /> {signingOut ? 'Signing out…' : 'Sign out'}</Button>
 					</div>
 				{/if}
 				<Button variant="ghost" class="account-button" aria-expanded={accountMenu} onclick={() => accountMenu = !accountMenu}>
@@ -252,31 +334,37 @@
 					<Button variant="ghost" class="icon-button" aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onclick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
 						{#if theme === 'dark'}<Sun size={18} />{:else}<Moon size={18} />{/if}
 					</Button>
-					<Button class="assist-button" aria-expanded={assistant} onclick={() => assistant ? assistant = false : assist()}><Sparkles size={17} /> <span>AI assistant</span></Button>
+					<Button class="assist-button" aria-label="AI assistant" aria-expanded={assistant} onclick={() => assistant ? closeAssistant() : assist()}><Sparkles size={17} /> <span>AI assistant</span></Button>
 				</div>
 			</header>
 			<main id="dashboard-content" class="dashboard" tabindex="-1">
 				<div class="page-heading"><h1>{pageInfo.label}</h1></div>
 				{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 				{#if page === 'overview'}<Overview />
-				{:else if page === 'projects'}<Projects onassist={assist} />
+				{:else if page === 'projects'}<Projects onassist={assist} ondirty={(dirty) => editorDirty = dirty} onleave={confirmLeavingEditor} />
 				{:else if page === 'terminal'}<Terminal />
-				{:else if page === 'files'}<Files onassist={assist} />
+				{:else if page === 'files'}<Files onassist={assist} ondirty={(dirty) => editorDirty = dirty} />
 				{:else if page === 'services'}<Services onassist={assist} />
 				{:else if page === 'incidents'}<Incidents onassist={assist} />
 				{:else if page === 'settings'}
-					<SettingsPage {session} onsession={applySession} onname={(value) => name = value} ai={status} refreshauth={refreshAI} onassist={assist} />
+					<SettingsPage {session} onsession={applySession} onname={(value) => name = value} ai={status} {aiError} {checkingAI} refreshauth={refreshAI} onassist={assist} />
 				{/if}
 			</main>
 		</div>
-		<Assistant open={assistant} bind:draft {status} refresh={refreshAI} onclose={() => assistant = false} onconnected={() => { if (session?.onboarding) void finishOnboarding(); }} />
+		<Assistant open={assistant} bind:draft {status} {aiError} {checkingAI} refresh={refreshAssistant} onclose={closeAssistant} />
 	</div>
-	<Dialog open={onboarding} title="Set up AI assistance" onclose={() => { onboarding = false; }}>
+	<Dialog open={onboarding} title="Set up AI assistance" onclose={() => {}} locked>
 		<p class="muted">You can manage your VPS manually and connect AI later in Settings.</p>
 		<div class="onboarding-options">
 			<Button disabled title="Personal account availability has not been verified for remote installations.">Connect ChatGPT / Codex account</Button>
 			<p class="support-note">Personal account sign-in is unavailable for this alpha.</p>
-			<Button variant="primary" onclick={() => finishOnboarding(true)} disabled={onboardingBusy || status?.available !== true}><Sparkles size={17} /> Configure OpenAI API key</Button>
+			{#if status?.connected}
+				<Button variant="primary" onclick={finishOnboarding} disabled={onboardingBusy}>Finish setup</Button>
+			{:else}
+				<Button variant="primary" onclick={configureAssistant} disabled={onboardingBusy || checkingAI || status?.available !== true}><Sparkles size={17} /> Configure OpenAI API key</Button>
+			{/if}
+			{#if checkingAI}<p class="support-note" role="status">Checking assistant availability…</p>{/if}
+			{#if aiError}<State error={aiError} retry={refreshAI} />{/if}
 			{#if status?.available === false}<p class="support-note">{status.reason || 'The Codex runtime is unavailable.'}</p>{/if}
 			<Button variant="ghost" onclick={() => finishOnboarding()} disabled={onboardingBusy}>Skip for now</Button>
 		</div>
