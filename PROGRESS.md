@@ -1,5 +1,22 @@
 # Verification and progress
 
+## Track B dashboard · 2026-12-13
+
+- Completed the SvelteKit dashboard pass for sign-in, onboarding, overview, projects, terminal, files and editing, services, incidents, the AI assistant, and settings. The frontend uses the existing authenticated routes and capability flags, keeps unavailable actions disabled, and only reports mutations and recovery from backend responses.
+- Added production-build browser coverage for session and CSRF rotation, onboarding, project capability and filesystem failures, preserving editor line endings and unsaved changes, file operations, live metrics and terminal reconnection, service allowlisting, verified incident recovery, and assistant streaming and cancellation. CodeMirror language modules now load on demand, and the production build emitted no size advisory.
+
+| Command | Result |
+| --- | --- |
+| `npm --prefix web ci --offline --cache /private/tmp/oppsai-track-b-npm` | Clean install passed using a writable copy of the local npm cache. |
+| `npm --prefix web run check` and `npm --prefix web run build` | Zero Svelte diagnostics and successful static build in `web/dist`. |
+| `npm --prefix web test` | Eight tests passed against the production build or NDJSON parser. The browser tests use installed Chrome and loopback contract fixtures. Set `CHROME_BIN` when Chrome is in a custom location. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache go test -tags frontend ./...` and `GOCACHE=/private/tmp/oppsai-ui-gocache go vet -tags frontend ./...` | Passed on macOS ARM64. Chrome startup and the Go HTTP/TLS listeners required running outside the default sandbox. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache node /private/tmp/oppsai-track-b-live.mjs` | Chrome used the actual Go binary built with `-tags frontend` and a disposable SQLite database and workspace. Verified CLI setup, sign-in, Secure HttpOnly SameSite=Strict cookie across reload, persisted onboarding, real overview WebSocket, project registration, settings persistence, and sign-out. |
+
+Lead integration requirements are a same-origin HTTPS dashboard with WebSocket forwarding and unbuffered NDJSON, the protected Linux agent socket and workspace, and a configured Codex App Server with an authorized API key for credentialed AI testing. Static publication needs the separate configured HTTPS origin and listener. Live verification of Linux PTY, filesystem, systemd, static publication, and credentialed Codex inference is pending for this frontend revision. The browser test coverage for those features uses fixtures. Setup and password recovery use the existing CLI. Personal account sign-in is disabled for the alpha.
+
+Track B work is on `feature/ui` and uses the existing API contracts. The lead can document fields and events already emitted by the backend, including service `manageable`, filesystem `uid` and `gid`, assistant `thread`, `delta`, `tool`, `done` and `error` events, and the terminal close reason.
+
 ## Resume checkpoint
 
 - All five subagent branches were recovered. Their owned trees are present in the main checkout. Main is at the original commit `b7795de`, with the integrated alpha as workspace changes.
@@ -44,7 +61,7 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 ## Pending features and release gates
 
-- No open defect is known in the completed ARM64 lifecycle checks. The frontend build reports a size advisory for the lazy-loaded CodeMirror bundle.
+- No open defect is known in the completed ARM64 lifecycle checks.
 - Native AMD64 systemd acceptance, credentialed Codex inference, authorized personal-account verification, official signing, and public bootstrap hosting remain unverified or unconfigured.
 - Automated deployment for Node.js, Go, Python and Docker, dashboard-managed DNS and certificates, SMTP, project environment editing, broader filesystem ownership operations, and restricted auto-healing remain pending.
 

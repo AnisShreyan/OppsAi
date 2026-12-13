@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Activity, Cpu, Database, HardDrive, Network, Server } from '@lucide/svelte';
+	import { Activity, Cpu, Database, HardDrive, Network, RefreshCw, Server } from '@lucide/svelte';
 	import { api, errorMessage, formatBytes, websocket, type Overview } from '../api';
 	import State from './state.svelte';
+	import Button from './ui/button.svelte';
 
 	let overview = $state<Overview>();
 	let loading = $state(true);
@@ -14,11 +15,14 @@
 	let sampled = $state<Date>();
 	let receiveRate = $state<number>();
 	let sendRate = $state<number>();
+	let samples = 0;
 
 	function record(value: Overview) {
 		const previous = overview;
 		const timestamp = new Date();
 		const duration = sampled ? (timestamp.getTime() - sampled.getTime()) / 1000 : 0;
+		receiveRate = undefined;
+		sendRate = undefined;
 		if (previous && duration > 0) {
 			if (value.networkReceived != null && previous.networkReceived != null) {
 				receiveRate = Math.max(0, value.networkReceived - previous.networkReceived) / duration;
@@ -28,19 +32,21 @@
 			}
 		}
 		overview = value;
+		samples++;
 		sampled = timestamp;
 		error = '';
 		loading = false;
 	}
 
 	async function load() {
-		loading = !overview;
+		const before = samples;
+		loading = true;
 		error = '';
 		try {
 			const value = await api<Overview>('/overview');
-			if (!disposed && !overview) record(value);
+			if (!disposed && samples === before) record(value);
 		} catch (cause) {
-			if (!disposed && !overview) error = errorMessage(cause);
+			if (!disposed && samples === before) error = errorMessage(cause);
 		} finally {
 			loading = false;
 		}
@@ -49,17 +55,25 @@
 	function connect() {
 		if (disposed) return;
 		socket = websocket('/overview/ws');
-		socket.onopen = () => { connection = 'live'; };
 		socket.onmessage = (event) => {
 			try {
-				record(JSON.parse(event.data) as Overview);
+				const value = JSON.parse(event.data) as Overview | null;
+				if (typeof value?.hostname !== 'string') throw new Error('Invalid overview sample');
+				record(value);
+				connection = 'live';
 			} catch {
 				connection = 'offline';
+				socket?.close();
 			}
 		};
-		socket.onclose = () => {
+		socket.onclose = ({ code }) => {
 			connection = 'offline';
-			if (!disposed) reconnect = setTimeout(connect, 3500);
+			if (disposed) return;
+			if (code === 1008) {
+				window.dispatchEvent(new Event('oppsai-session-ended'));
+				return;
+			}
+			reconnect = setTimeout(connect, 3500);
 		};
 		socket.onerror = () => { connection = 'offline'; };
 	}
@@ -99,14 +113,18 @@
 		</div>
 		<div class="host-uptime"><span>Uptime</span><strong>{overview.uptimeSeconds == null ? '—' : uptime(overview.uptimeSeconds)}</strong></div>
 		<div class:connected={connection === 'live'} class="connection" role="status">
-			<i></i>{connection === 'live' ? 'Live updates' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}
+			<i></i>{connection === 'live' ? 'Live updates' : connection === 'connecting' ? 'Connecting' : 'Live updates disconnected'}
 		</div>
 	</div>
+	{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 
 	<section class="section" aria-labelledby="resources-heading">
 		<div class="section-heading">
 			<h2 id="resources-heading">System resources</h2>
-			{#if sampled}<span>Sampled {sampled.toLocaleTimeString()}</span>{/if}
+			<div class="actions">
+				{#if sampled}<span>Sampled {sampled.toLocaleTimeString()}</span>{/if}
+				{#if connection !== 'live'}<Button class="icon-button" aria-label="Refresh overview" onclick={load} disabled={loading}><RefreshCw size={16} /></Button>{/if}
+			</div>
 		</div>
 		<div class="metric-grid">
 			{#each resources as metric (metric.label)}

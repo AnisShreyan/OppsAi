@@ -5,12 +5,14 @@
 	import Button from './ui/button.svelte';
 	import State from './state.svelte';
 
-	let { session, onsession, onname, ai, refreshauth, onassist }: {
+	let { session, onsession, onname, ai, aiError, checkingAI, refreshauth, onassist }: {
 		session: Session;
 		onsession: (value: Session) => void;
 		onname: (value: string) => void;
 		ai?: AIStatus;
-		refreshauth: () => Promise<void>;
+		aiError: string;
+		checkingAI: boolean;
+		refreshauth: () => Promise<AIStatus | undefined>;
 		onassist: () => void;
 	} = $props();
 	let settings = $state<Settings>();
@@ -30,7 +32,7 @@
 	let renamePassword = $state('');
 	let sessionsError = $state('');
 	let auditError = $state('');
-	let aiError = $state('');
+	let disconnectError = $state('');
 	let notice = $state('');
 	let busy = $state('');
 
@@ -80,10 +82,11 @@
 		notice = '';
 		busy = 'settings';
 		try {
-			await api('/settings', 'PUT', { dashboardName: dashboardName.trim() });
-			onname(dashboardName.trim());
+			settings = await api<Settings>('/settings', 'PUT', { dashboardName: dashboardName.trim() });
+			dashboardName = settings.dashboardName;
+			onname(settings.dashboardName);
 			notice = 'Dashboard name saved.';
-			await loadSettings();
+			await loadAudit();
 		} catch (cause) {
 			settingsError = errorMessage(cause);
 		} finally {
@@ -151,14 +154,15 @@
 
 	async function disconnect() {
 		notice = '';
-		aiError = '';
+		disconnectError = '';
 		busy = 'ai';
 		try {
 			await api('/ai/disconnect', 'POST');
-			await refreshauth();
-			notice = 'AI disconnected.';
+			const result = await refreshauth();
+			if (result?.connected === false) notice = 'AI disconnected.';
+			await loadAudit();
 		} catch (cause) {
-			aiError = errorMessage(cause);
+			disconnectError = errorMessage(cause);
 		} finally {
 			busy = '';
 		}
@@ -205,11 +209,16 @@
 	</section>
 	<section class="panel info-panel" aria-labelledby="ai-settings">
 		<h2 id="ai-settings"><Sparkles size={17} /> AI connection</h2>
-		<p>{ai?.connected ? 'An OpenAI API key is connected.' : ai?.available ? 'Connect an OpenAI API key to enable AI.' : ai?.reason || 'Checking whether Codex App Server is available.'}</p>
-		{#if aiError}<p class="inline-error" role="alert">{aiError}</p>{/if}
+		{#if checkingAI || aiError}
+			<State loading={checkingAI} error={aiError} retry={refreshauth} />
+		{:else}
+			<p>{ai?.connected ? 'An OpenAI API key is connected.' : ai?.available ? 'Connect an OpenAI API key to enable AI.' : ai?.reason || 'Codex App Server is unavailable.'}</p>
+		{/if}
+		{#if disconnectError}<p class="inline-error" role="alert">{disconnectError}</p>{/if}
 		<div class="actions">
-			{#if ai?.connected}<Button onclick={disconnect} disabled={!!busy}>Disconnect</Button>
-			{:else}<Button onclick={onassist} disabled={ai?.available === false}>Connect</Button>{/if}
+			{#if ai?.connected}<Button onclick={disconnect} disabled={!!busy || checkingAI}>Disconnect</Button>
+			{:else if ai?.available}<Button onclick={onassist} disabled={checkingAI}>Connect</Button>
+			{:else if !aiError}<Button onclick={refreshauth} disabled={checkingAI}>Check connection</Button>{/if}
 		</div>
 	</section>
 </div>

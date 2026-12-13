@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { RefreshCw, Sparkles } from '@lucide/svelte';
-	import { api, errorMessage, type Service } from '../api';
+	import { APIError, api, errorMessage, type Service } from '../api';
 	import State from './state.svelte';
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
@@ -17,6 +17,7 @@
 	let dialogError = $state('');
 	let busy = $state(false);
 	let filter = $state('');
+	let actionUnavailable = $state('');
 	const actions = ['start', 'stop', 'restart', 'enable', 'disable'];
 	const visible = $derived(services.filter((service) =>
 		[service.name, service.kind, service.status].some((value) => (value ?? '').toLowerCase().includes(filter.trim().toLowerCase()))
@@ -63,7 +64,7 @@
 	}
 
 	async function execute() {
-		if (!selected || !actions.includes(action)) return;
+		if (busy || actionUnavailable || !selected?.manageable || !actions.includes(action)) return;
 		dialogError = '';
 		notice = '';
 		busy = true;
@@ -74,6 +75,7 @@
 			await load();
 		} catch (cause) {
 			dialogError = errorMessage(cause);
+			if (cause instanceof APIError && cause.status === 501) actionUnavailable = dialogError;
 		} finally {
 			busy = false;
 		}
@@ -85,6 +87,7 @@
 	<Button class="push" onclick={load} disabled={loading}><RefreshCw size={16} /> Refresh</Button>
 </div>
 {#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
+{#if actionUnavailable}<p class="support-note" role="status">{actionUnavailable}</p>{/if}
 <State {loading} {error} empty={!visible.length ? (filter ? 'No services match your filter.' : 'No services found.') : undefined} retry={load} />
 {#if !loading && !error && visible.length}
 	<div class="table-panel">
@@ -97,18 +100,18 @@
 						<td><span class:positive={['running', 'active'].includes(service.status)} class="status-pill">{service.status}</span></td>
 						<td class="mono">{service.pid || '—'}</td>
 						<td>{service.kind}</td>
-						<td>{service.enabled == null ? '—' : service.enabled ? 'Enabled' : 'Disabled'}</td>
+						<td>{service.kind !== 'systemd' || service.enabled == null ? '—' : service.enabled ? 'Enabled' : 'Disabled'}</td>
 						<td>
 							<div class="actions nowrap">
 								<Button variant="ghost" aria-label={'Troubleshoot ' + service.name + ' with AI'} title="Troubleshoot with AI"
 									onclick={() => onassist('Help diagnose the ' + service.kind + ' service ' + service.name + ' (status ' + service.status + '). Suggest read-only checks and possible recovery steps.')}>
 									<Sparkles size={16} />
 								</Button>
-								{#if service.kind === 'systemd'}
+								{#if service.kind === 'systemd' && service.manageable}
 									<Button onclick={() => select(service, 'logs')}>Logs</Button>
 								{/if}
 								{#if service.manageable}
-									<select aria-label={'Actions for ' + service.name} onchange={(event) => {
+									<select aria-label={'Actions for ' + service.name} disabled={!!actionUnavailable} onchange={(event) => {
 										const input = event.currentTarget;
 										if (input.value) void select(service, input.value);
 										input.value = '';
@@ -128,7 +131,7 @@
 	</div>
 {/if}
 
-<Dialog open={selected !== undefined} title={selected ? selected.name : 'Service'} onclose={close}>
+<Dialog open={selected !== undefined} title={selected ? selected.name : 'Service'} onclose={close} locked={busy && action !== 'logs'}>
 	{#if selected && action === 'logs'}
 		<State loading={busy} error={dialogError} empty={!logs ? 'No log entries available.' : undefined} />
 		{#if logs}<pre class="logs">{logs}</pre>{/if}
@@ -139,7 +142,7 @@
 			{#if dialogError}<p class="inline-error" role="alert">{dialogError}</p>{/if}
 			<div class="actions">
 				<Button onclick={close} disabled={busy}>Cancel</Button>
-				<Button type="submit" variant={['stop', 'disable'].includes(action) ? 'danger' : 'primary'} disabled={busy}>Confirm</Button>
+				<Button type="submit" variant={['stop', 'disable'].includes(action) ? 'danger' : 'primary'} disabled={busy || !!actionUnavailable}>{busy ? 'Applying…' : 'Confirm'}</Button>
 			</div>
 		</form>
 	{/if}

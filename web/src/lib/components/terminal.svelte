@@ -23,7 +23,7 @@
 
 	function add(directory: string) {
 		const id = next++;
-		tabs = [...tabs, { id, path: directory.trim() || '.' }];
+		tabs = [...tabs, { id, path: directory || '.' }];
 		active = id;
 		opening = false;
 	}

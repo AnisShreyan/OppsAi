@@ -235,6 +235,9 @@ tbody tr:hover { background: var(--page); }
 .auth-brand { padding: 0; margin-bottom: 21px; }
 .auth-panel h1 { font-size: 28px; font-weight: 690; letter-spacing: -.045em; }
 .auth-panel > p { color: var(--muted); margin: 4px 0 15px; }
+.sign-in-help { margin-top: 15px; color: var(--muted); font-size: 13px; }
+.sign-in-help summary { cursor: pointer; }
+.sign-in-help p { margin-top: 6px; }
 
 @media (max-width: 1100px) {
 	.app-shell.assistant-open { grid-template-columns: 202px minmax(0, 1fr); }
