@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,17 +58,24 @@ func (s systemd) List(ctx context.Context) ([]platform.Service, error) {
 		return nil, err
 	}
 	services := parseUnits(raw, s.units)
-	details := make([]string, 0, len(services)+6)
-	details = append(details, "show", "--no-pager", "--property=Id", "--property=MainPID", "--property=UnitFileState", "--")
+	details := []string{"show", "--no-pager", "--property=Id,MainPID,UnitFileState,LoadState,ActiveState", "--"}
+	loaded := make(map[string]bool, len(services))
 	for _, service := range services {
 		details = append(details, service.Name)
+		loaded[service.Name] = true
 	}
-	if len(services) == 0 {
+	for _, unit := range slices.Sorted(maps.Keys(s.units)) {
+		// A bare template has no unit instance for systemctl show to query.
+		if !loaded[unit] && !strings.HasSuffix(unit, "@.service") {
+			details = append(details, unit)
+		}
+	}
+	if len(details) == 4 {
 		return services, nil
 	}
 	raw, err = command(ctx, "/usr/bin/systemctl", details...)
 	if err == nil {
-		applyDetails(services, raw)
+		services = applyDetails(services, raw, s.units)
 	}
 	return services, nil
 }
@@ -88,10 +97,10 @@ func parseUnits(raw string, managed map[string]bool) []platform.Service {
 	return result
 }
 
-func applyDetails(services []platform.Service, raw string) {
-	byName := make(map[string]*platform.Service, len(services))
+func applyDetails(services []platform.Service, raw string, managed map[string]bool) []platform.Service {
+	byName := make(map[string]int, len(services))
 	for i := range services {
-		byName[services[i].Name] = &services[i]
+		byName[services[i].Name] = i
 	}
 	for _, section := range strings.Split(raw, "\n\n") {
 		fields := make(map[string]string, 3)
@@ -101,11 +110,22 @@ func applyDetails(services []platform.Service, raw string) {
 				fields[key] = value
 			}
 		}
-		if service := byName[fields["Id"]]; service != nil {
-			service.PID, _ = strconv.Atoi(fields["MainPID"])
-			service.Enabled = fields["UnitFileState"] == "enabled" || fields["UnitFileState"] == "enabled-runtime"
+		name := fields["Id"]
+		i, listed := byName[name]
+		if !listed {
+			if !managed[name] || fields["LoadState"] != "loaded" {
+				continue
+			}
+			i = len(services)
+			byName[name] = i
+			services = append(services, platform.Service{
+				Name: name, Kind: "systemd", Status: fields["ActiveState"], Manageable: true,
+			})
 		}
+		services[i].PID, _ = strconv.Atoi(fields["MainPID"])
+		services[i].Enabled = fields["UnitFileState"] == "enabled" || fields["UnitFileState"] == "enabled-runtime"
 	}
+	return services
 }
 
 func (s systemd) Logs(ctx context.Context, unit string) (string, error) {
@@ -115,19 +135,23 @@ func (s systemd) Logs(ctx context.Context, unit string) (string, error) {
 	return command(ctx, "/usr/bin/journalctl", "--unit", unit, "--lines", "200", "--output", "short-iso", "--no-pager")
 }
 
-func (s systemd) Change(ctx context.Context, unit, action string) error {
-	if !unitName.MatchString(unit) || !s.units[unit] {
-		return ErrForbidden
-	}
+func validServiceAction(action string) bool {
 	switch action {
 	case "start", "stop", "restart", "enable", "disable":
-		canonical, err := command(ctx, "/usr/bin/systemctl", "show", "--property=Id", "--value", "--", unit)
-		if err != nil || strings.TrimSpace(canonical) != unit {
-			return ErrForbidden
-		}
-		_, err = command(ctx, "/usr/bin/systemctl", action, "--no-ask-password", "--", unit)
-		return err
+		return true
 	default:
+		return false
+	}
+}
+
+func (s systemd) Change(ctx context.Context, unit, action string) error {
+	if !unitName.MatchString(unit) || !s.units[unit] || !validServiceAction(action) {
 		return ErrForbidden
 	}
+	canonical, err := command(ctx, "/usr/bin/systemctl", "show", "--property=Id", "--value", "--", unit)
+	if err != nil || strings.TrimSpace(canonical) != unit {
+		return ErrForbidden
+	}
+	_, err = command(ctx, "/usr/bin/systemctl", action, "--no-ask-password", "--", unit)
+	return err
 }

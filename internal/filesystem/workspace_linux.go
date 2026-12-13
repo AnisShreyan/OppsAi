@@ -107,15 +107,13 @@ func (v *view) list(name string) ([]entry, error) {
 		if !safePath(item.Name(), false) {
 			continue
 		}
-		var stat unix.Stat_t
-		if err := unix.Fstatat(fd, item.Name(), &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		stat, err := inspect(fd, item.Name())
+		if err != nil {
 			continue
 		}
 		kind := "directory"
 		if regular(stat) {
 			kind = "file"
-		} else if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
-			continue
 		}
 		result = append(result, entry{
 			Name: item.Name(), Path: path.Join(name, item.Name()), Type: kind, Size: stat.Size,
@@ -239,7 +237,12 @@ func writeFile(dir int, name string, source io.Reader, mode uint32, noReplace bo
 
 func inspect(dir int, name string) (unix.Stat_t, error) {
 	var info unix.Stat_t
-	if err := unix.Fstatat(dir, name, &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	fd, err := openWithin(dir, name, unix.O_PATH)
+	if err != nil {
+		return info, err
+	}
+	defer unix.Close(fd)
+	if err := unix.Fstat(fd, &info); err != nil {
 		return info, err
 	}
 	if info.Mode&unix.S_IFMT != unix.S_IFDIR && !regular(info) {

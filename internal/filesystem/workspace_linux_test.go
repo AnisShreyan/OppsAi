@@ -41,6 +41,10 @@ func TestWorkspacePathBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer raw.close()
+	entries, err := raw.list(".")
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("protected entries were exposed: %+v, %v", entries, err)
+	}
 	for _, denied := range []string{"../outside.txt", "escape/outside.txt", "alias", "hardlink", "pipe"} {
 		if file, err := raw.read(denied); err == nil {
 			_ = file.Close()
@@ -63,6 +67,36 @@ func TestWorkspacePathBoundaries(t *testing.T) {
 	got, err := os.ReadFile(secret)
 	if err != nil || string(got) != "outside" {
 		t.Fatalf("outside file was modified: %q, %v", got, err)
+	}
+}
+
+func TestWorkspaceDoesNotCrossBindMount(t *testing.T) {
+	if os.Getenv("OPPSAI_LINUX_TEST_USERS") != "1" {
+		t.Skip("requires a disposable Linux guest with mount permissions")
+	}
+	root, outside := t.TempDir(), t.TempDir()
+	mount := filepath.Join(root, "mounted")
+	if err := os.Mkdir(mount, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount(outside, mount, "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Unmount(mount, 0); err != nil {
+			t.Error(err)
+		}
+	})
+	raw, err := openWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.close()
+	if entries, err := raw.list("."); err != nil || len(entries) != 0 {
+		t.Fatalf("bind mount was listed: %+v, %v", entries, err)
+	}
+	if err := raw.apply(operation{Action: "move", Path: "mounted", Destination: "moved"}); !errors.Is(err, unix.EXDEV) {
+		t.Fatalf("bind mount move returned %v", err)
 	}
 }
 
