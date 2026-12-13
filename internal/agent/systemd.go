@@ -1,0 +1,133 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AnisShreyan/OppsAi/internal/platform"
+)
+
+type systemd struct{ units map[string]bool }
+
+const maxCommandOutput = 512 * 1024
+
+var systemEnvironment = []string{"PATH=/usr/bin:/bin", "LANG=C", "SYSTEMD_COLORS=0", "SYSTEMD_PAGERSECURE=1"}
+
+type cappedBuffer struct {
+	body      bytes.Buffer
+	truncated bool
+}
+
+func (buffer *cappedBuffer) Write(input []byte) (int, error) {
+	room := maxCommandOutput - buffer.body.Len()
+	if len(input) > room {
+		buffer.truncated = true
+		_, _ = buffer.body.Write(input[:room])
+		return len(input), nil
+	}
+	return buffer.body.Write(input)
+}
+
+func command(ctx context.Context, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = systemEnvironment
+	cmd.WaitDelay = time.Second
+	var output cappedBuffer
+	cmd.Stdout = &output
+	if err := cmd.Run(); err != nil {
+		return "", ErrOperation
+	}
+	if output.truncated {
+		return output.body.String(), errors.New("Linux command output exceeded its limit")
+	}
+	return output.body.String(), nil
+}
+
+func (s systemd) List(ctx context.Context) ([]platform.Service, error) {
+	raw, err := command(ctx, "/usr/bin/systemctl", "list-units", "--all", "--type=service", "--full", "--no-pager", "--no-legend", "--plain")
+	if err != nil {
+		return nil, err
+	}
+	services := parseUnits(raw, s.units)
+	details := make([]string, 0, len(services)+6)
+	details = append(details, "show", "--no-pager", "--property=Id", "--property=MainPID", "--property=UnitFileState", "--")
+	for _, service := range services {
+		details = append(details, service.Name)
+	}
+	if len(services) == 0 {
+		return services, nil
+	}
+	raw, err = command(ctx, "/usr/bin/systemctl", details...)
+	if err == nil {
+		applyDetails(services, raw)
+	}
+	return services, nil
+}
+
+func parseUnits(raw string, managed map[string]bool) []platform.Service {
+	result := make([]platform.Service, 0)
+	for _, line := range strings.Split(raw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || !unitName.MatchString(fields[0]) {
+			continue
+		}
+		result = append(result, platform.Service{
+			Name: fields[0], Status: fields[2], Kind: "systemd", Manageable: managed[fields[0]],
+		})
+		if len(result) == 500 {
+			break
+		}
+	}
+	return result
+}
+
+func applyDetails(services []platform.Service, raw string) {
+	byName := make(map[string]*platform.Service, len(services))
+	for i := range services {
+		byName[services[i].Name] = &services[i]
+	}
+	for _, section := range strings.Split(raw, "\n\n") {
+		fields := make(map[string]string, 3)
+		for _, line := range strings.Split(section, "\n") {
+			key, value, ok := strings.Cut(line, "=")
+			if ok {
+				fields[key] = value
+			}
+		}
+		if service := byName[fields["Id"]]; service != nil {
+			service.PID, _ = strconv.Atoi(fields["MainPID"])
+			service.Enabled = fields["UnitFileState"] == "enabled" || fields["UnitFileState"] == "enabled-runtime"
+		}
+	}
+}
+
+func (s systemd) Logs(ctx context.Context, unit string) (string, error) {
+	if !unitName.MatchString(unit) || !s.units[unit] {
+		return "", ErrForbidden
+	}
+	return command(ctx, "/usr/bin/journalctl", "--unit", unit, "--lines", "200", "--output", "short-iso", "--no-pager")
+}
+
+func (s systemd) Change(ctx context.Context, unit, action string) error {
+	if !unitName.MatchString(unit) || !s.units[unit] {
+		return ErrForbidden
+	}
+	switch action {
+	case "start", "stop", "restart", "enable", "disable":
+		canonical, err := command(ctx, "/usr/bin/systemctl", "show", "--property=Id", "--value", "--", unit)
+		if err != nil || strings.TrimSpace(canonical) != unit {
+			return ErrForbidden
+		}
+		_, err = command(ctx, "/usr/bin/systemctl", action, "--no-ask-password", "--", unit)
+		return err
+	default:
+		return ErrForbidden
+	}
+}

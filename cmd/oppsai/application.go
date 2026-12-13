@@ -1,0 +1,95 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"path/filepath"
+	"sync"
+
+	"github.com/AnisShreyan/OppsAi/internal/agent"
+	"github.com/AnisShreyan/OppsAi/internal/ai"
+	"github.com/AnisShreyan/OppsAi/internal/api"
+	"github.com/AnisShreyan/OppsAi/internal/audit"
+	"github.com/AnisShreyan/OppsAi/internal/auth"
+	"github.com/AnisShreyan/OppsAi/internal/config"
+	"github.com/AnisShreyan/OppsAi/internal/deployment"
+	"github.com/AnisShreyan/OppsAi/internal/filesystem"
+	"github.com/AnisShreyan/OppsAi/internal/incidents"
+	"github.com/AnisShreyan/OppsAi/internal/mcp"
+	"github.com/AnisShreyan/OppsAi/internal/monitoring"
+	"github.com/AnisShreyan/OppsAi/internal/projects"
+	"github.com/AnisShreyan/OppsAi/internal/recovery"
+	"github.com/AnisShreyan/OppsAi/internal/services"
+	"github.com/AnisShreyan/OppsAi/internal/terminal"
+	"github.com/AnisShreyan/OppsAi/web"
+	"github.com/go-chi/chi/v5"
+)
+
+func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]applicationListener, func(), error) {
+	auditStore := audit.Store{DB: db}
+	client := agent.NewClient(cfg.AgentSocket)
+	files := filesystem.New(cfg.Workspace, auditStore.Record)
+	serviceHandler := services.New(client, auditStore.Record)
+	terminalHandler := terminal.New(client, cfg.Origin, func(r *http.Request) bool {
+		_, err := authService.Lookup(r)
+		return err == nil
+	}, auditStore.Record)
+	stateDir := filepath.Dir(cfg.Database)
+	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, Audit: auditStore}
+	deployEnabled := cfg.StaticOrigin != ""
+	if deployEnabled {
+		if err := deploymentHandler.Validate(cfg.Origin); err != nil {
+			return nil, nil, err
+		}
+	}
+	projectHandler := projects.Handler{DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled}
+	incidentStore := incidents.Store{DB: db}
+	healthChecks := monitoring.NewHTTPChecks(db, auditStore, cfg.Listen, cfg.StaticListen)
+	recoveryHandler := recovery.New(client, incidentStore.Fingerprint, func(r *http.Request) (string, error) {
+		session, err := authService.Lookup(r)
+		return session.ID, err
+	}, auditStore.RecordChecked)
+	monitor := &monitoring.Monitor{
+		Workspace: cfg.Workspace, Incidents: incidentStore, Projects: projectHandler.Count,
+		Services: func(ctx context.Context) ([]monitoring.ServiceState, error) {
+			items, err := serviceHandler.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			result := make([]monitoring.ServiceState, 0, len(items))
+			for _, item := range items {
+				if item.Kind == "systemd" || item.Kind == "docker" {
+					result = append(result, monitoring.ServiceState{Name: item.Name, Status: item.Status, Kind: item.Kind})
+				}
+			}
+			return result, nil
+		},
+	}
+	provider := &ai.Codex{Binary: cfg.CodexBinary, Directory: filepath.Join(filepath.Dir(cfg.Database), "codex-work"), Tools: mcp.Summary{Snapshot: monitor.Snapshot}}
+	assistant := ai.Handler{Provider: provider, Audit: auditStore}
+	ctx, stop := context.WithCancel(context.Background())
+	var background sync.WaitGroup
+	background.Go(func() { monitor.Run(ctx) })
+	background.Go(func() { healthChecks.Run(ctx) })
+	background.Go(func() { monitoring.RunTLS(ctx, incidentStore, cfg.Origin, cfg.StaticOrigin) })
+	handler := api.New(api.Options{
+		Database: db, Auth: authService, Origin: cfg.Origin, Version: version, Frontend: web.FS, Overview: monitor.Snapshot,
+		Register: func(router chi.Router) {
+			files.Routes(router)
+			serviceHandler.Routes(router)
+			terminalHandler.Routes(router)
+			projectHandler.Routes(router)
+			healthChecks.Routes(router)
+			deploymentHandler.Routes(router)
+			incidentStore.Routes(router)
+			recoveryHandler.Routes(router)
+			assistant.Routes(router)
+		},
+	})
+	listeners := []applicationListener{{Address: cfg.Listen, Handler: handler}}
+	if deployEnabled {
+		listeners = append(listeners, applicationListener{Address: cfg.StaticListen, Handler: deploymentHandler.Static(cfg.Origin)})
+	}
+	return listeners, func() { provider.Disconnect(); stop(); background.Wait() }, nil
+}

@@ -1,0 +1,54 @@
+version: 2
+project_name: oppsai
+
+builds:
+  - id: oppsai
+    main: ./cmd/oppsai
+    binary: oppsai
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    tags: [frontend]
+    flags: [-trimpath]
+    ldflags: ['-s -w -X main.version=v{{ .Version }}']
+  - id: oppsai-agent
+    main: ./cmd/oppsai-agent
+    binary: oppsai-agent
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ['-s -w']
+
+archives:
+  - id: linux
+    ids: [oppsai, oppsai-agent]
+    formats: [tar.gz]
+    name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
+    files:
+      - src: packaging/systemd/*.service
+        strip_parent: true
+      - src: packaging/config.json
+        strip_parent: true
+      - src: build/release/install.sh
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+signs:
+  - id: release-manifest
+    artifacts: checksum
+    signature: '${artifact}.sig'
+    cmd: openssl
+    args: ['dgst', '-sha256', '-sign', '{{ .Env.OPPSAI_SIGNING_KEY_FILE }}', '-out', '${signature}', '${artifact}']
+
+release:
+  draft: true
+  prerelease: true
+  extra_files:
+    - glob: build/release/install.sh
+
+changelog:
+  use: git

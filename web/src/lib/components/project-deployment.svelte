@@ -1,0 +1,104 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { ExternalLink, RefreshCw, RotateCcw, Upload } from '@lucide/svelte';
+	import { api, errorMessage } from '../api';
+	import Button from './ui/button.svelte';
+	import Dialog from './ui/dialog.svelte';
+	import State from './state.svelte';
+
+	let { projectId }: { projectId: string | number } = $props();
+	type Deployment = { active?: string; previous?: string; url?: string };
+	type Action = 'deploy' | 'rollback';
+	let deployment = $state<Deployment>();
+	let loading = $state(true);
+	let busy = $state<Action>();
+	let confirming = $state(false);
+	let error = $state('');
+	let notice = $state('');
+	let originHostname = $state('');
+	const endpoint = $derived('/projects/' + encodeURIComponent(projectId) + '/deployment');
+	const publishedURL = $derived(trustedURL(deployment?.url, originHostname, projectId));
+
+	function trustedURL(value: string | undefined, dashboardHostname: string, id: string | number) {
+		if (!value || !dashboardHostname) return;
+		try {
+			const url = new URL(value);
+			if (url.protocol === 'https:' && url.hostname.replace(/\.$/, '') !== dashboardHostname.replace(/\.$/, '') &&
+				!url.username && !url.password && !url.search && !url.hash &&
+				url.pathname === '/p/' + encodeURIComponent(id) + '/') {
+				return url.href;
+			}
+		} catch {
+			// Status can be shown without a safe published link.
+		}
+	}
+
+	async function load() {
+		loading = true;
+		error = '';
+		notice = '';
+		try {
+			deployment = await api<Deployment>(endpoint);
+		} catch (cause) {
+			error = errorMessage(cause);
+			deployment = undefined;
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(() => {
+		originHostname = window.location.hostname;
+		void load();
+	});
+
+	async function execute(action: Action) {
+		if (busy || loading || !deployment || (action === 'rollback' && (!confirming || !deployment.previous))) return;
+		busy = action;
+		error = '';
+		notice = '';
+		confirming = false;
+		try {
+			deployment = await api<Deployment>(endpoint, 'POST', { action });
+			if (!deployment.active) throw new Error('The server did not confirm an active deployment.');
+			notice = action === 'deploy' ? 'Static snapshot published.' : 'Previous snapshot restored.';
+		} catch (cause) {
+			error = errorMessage(cause);
+			deployment = undefined;
+		} finally {
+			busy = undefined;
+		}
+	}
+</script>
+
+<div class="toolbar">
+	<Button class="icon-button" aria-label="Refresh deployment" onclick={load} disabled={loading || !!busy}><RefreshCw size={16} /></Button>
+	<div class="actions push">
+		<Button onclick={() => confirming = true} disabled={loading || !!busy || !deployment?.previous}><RotateCcw size={16} /> Roll back</Button>
+		<Button variant="primary" onclick={() => execute('deploy')} disabled={loading || !!busy || !deployment}><Upload size={16} /> Deploy snapshot</Button>
+	</div>
+</div>
+{#if busy}<p class="inline-notice" role="status">{busy === 'deploy' ? 'Publishing a static snapshot…' : 'Restoring the previous snapshot…'}</p>{/if}
+{#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
+<State {loading} {error} empty={deployment && !deployment.active ? 'No static snapshot has been published.' : undefined} retry={load} />
+
+{#if !loading && deployment?.active}
+	<dl class="detail-list panel detail-panel">
+		<div><dt>Active snapshot</dt><dd class="mono">{deployment.active}</dd></div>
+		<div><dt>Previous snapshot</dt><dd class="mono">{deployment.previous || '—'}</dd></div>
+		{#if publishedURL}
+			<div>
+				<dt>Published URL</dt>
+				<dd><a class="button button-outline" href={publishedURL} target="_blank" rel="noopener noreferrer">Open site <ExternalLink size={14} /></a></dd>
+			</div>
+		{/if}
+	</dl>
+{/if}
+
+<Dialog open={confirming} title="Roll back deployment" onclose={() => confirming = false}>
+	<p>Restore the previous published snapshot? The live URL will serve that snapshot after activation.</p>
+	<div class="actions">
+		<Button class="push" onclick={() => confirming = false}>Cancel</Button>
+		<Button variant="danger" onclick={() => execute('rollback')}>Confirm rollback</Button>
+	</div>
+</Dialog>

@@ -1,0 +1,34 @@
+[Unit]
+Description=OppsAi privileged management agent
+After=local-fs.target
+Before=oppsai.service
+
+[Service]
+Type=simple
+# Use the system manager's default UID 0 so the hardened unit retains CAP_SETUID.
+Group=root
+RuntimeDirectory=oppsai-agent
+RuntimeDirectoryMode=0755
+ExecStart=/usr/local/lib/oppsai/current/oppsai-agent --socket=/run/oppsai-agent/agent.sock --dashboard-user=oppsai --terminal-user=oppsai-shell --terminal-group=oppsai-projects --project-root=/srv/oppsai/projects --units=/etc/oppsai/managed-units
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+UMask=0007
+TasksMax=256
+LimitNOFILE=4096
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_KILL CAP_SETGID CAP_SETUID
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadWritePaths=/run/oppsai-agent /var/lib/oppsai-shell /srv/oppsai/projects
+InaccessiblePaths=/var/lib/oppsai
+
+[Install]
+WantedBy=multi-user.target

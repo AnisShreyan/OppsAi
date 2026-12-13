@@ -1,0 +1,90 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { api, errorMessage, formatDate } from '../api';
+	import Button from './ui/button.svelte';
+	import State from './state.svelte';
+
+	type Health = {
+		enabled: boolean;
+		status: 'disabled' | 'pending' | 'up' | 'down';
+		port?: number;
+		path?: string;
+		httpStatus?: number;
+		checkedAt?: string;
+	};
+
+	let { projectId }: { projectId: number | string } = $props();
+	const endpoint = $derived('/projects/' + encodeURIComponent(projectId) + '/health');
+	let health = $state<Health>();
+	let port = $state<number | undefined>();
+	let path = $state('/healthz');
+	let error = $state('');
+	let loading = $state(true);
+	let saving = $state(false);
+
+	const labels = { disabled: 'Disabled', pending: 'Awaiting first check', up: 'Healthy', down: 'Check failed' };
+
+	async function load() {
+		loading = true;
+		error = '';
+		try {
+			health = await api<Health>(endpoint);
+			port = health.port;
+			path = health.path ?? '/healthz';
+		} catch (cause) {
+			error = errorMessage(cause);
+		} finally {
+			loading = false;
+		}
+	}
+
+	async function save() {
+		saving = true;
+		error = '';
+		try {
+			health = await api<Health>(endpoint, 'PUT', { port, path });
+		} catch (cause) {
+			error = errorMessage(cause);
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function disable() {
+		saving = true;
+		error = '';
+		try {
+			await api(endpoint, 'DELETE');
+			await load();
+		} catch (cause) {
+			error = errorMessage(cause);
+		} finally {
+			saving = false;
+		}
+	}
+
+	onMount(() => { void load(); });
+</script>
+
+<section class="panel info-panel" aria-label="HTTP health check">
+	<h2>HTTP health check</h2>
+	{#if health}
+		<p>Checks the project's HTTP endpoint on 127.0.0.1 every 30 seconds. Two consecutive failures open an incident.</p>
+		<dl class="detail-list">
+			<div><dt>Status</dt><dd>{labels[health.status]}{health.httpStatus ? ' · HTTP ' + health.httpStatus : ''}</dd></div>
+			{#if health.checkedAt}<div><dt>Last checked</dt><dd>{formatDate(health.checkedAt)}</dd></div>{/if}
+		</dl>
+		<form class="form" onsubmit={(event) => { event.preventDefault(); void save(); }}>
+			<label>Local port <input type="number" bind:value={port} min="1024" max="65535" required /></label>
+			<label>HTTP path <input bind:value={path} maxlength="240" required /></label>
+			{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
+			<div class="actions">
+				<Button type="submit" variant="primary" disabled={saving || loading || (health.enabled && health.port === port && health.path === path)}>Save check</Button>
+				<Button onclick={load} disabled={saving || loading}>Refresh status</Button>
+				{#if health.enabled}<Button onclick={disable} disabled={saving || loading}>Disable check</Button>{/if}
+			</div>
+		</form>
+	{:else}
+		<State {loading} {error} retry={load} />
+	{/if}
+</section>

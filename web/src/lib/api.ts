@@ -1,0 +1,93 @@
+export type Session = {
+	username: string;
+	csrf: string;
+	expiresAt: string;
+	onboarding: boolean;
+};
+
+export type Settings = { dashboardName: string; onboarding: boolean; hostname: string; version: string };
+export type SessionRecord = { id: string; createdAt: string; expiresAt: string; current: boolean };
+export type Audit = { action: string; target: string; outcome: string; at: string };
+export type Overview = {
+	hostname: string;
+	distribution: string;
+	uptimeSeconds: number | null;
+	cpuPercent: number | null;
+	ramPercent: number | null;
+	diskPercent: number | null;
+	networkReceived: number | null;
+	networkSent: number | null;
+	runningServices: number | null;
+	projects: number | null;
+	activeIncidents: number | null;
+};
+export type Entry = { name: string; path: string; type: string; size: number; mode: string; modifiedAt: string; uid?: number; gid?: number };
+export type Service = { name: string; status: string; pid?: number; enabled?: boolean; kind: string; manageable: boolean };
+export type ProjectSummary = { name: string; path: string; runtime: string };
+export type Project = ProjectSummary & { id: string | number; createdAt: string };
+export type Incident = { id: string; title: string; severity: string; status: string; summary: string; firstSeen: string; lastSeen: string; service?: string };
+export type AIStatus = { available: boolean; connected: boolean; personalAccountAvailable: boolean; reason?: string };
+
+export class APIError extends Error {
+	constructor(public status: number, message: string, public details?: Record<string, unknown>) {
+		super(message);
+	}
+}
+
+let sessionToken: string | undefined;
+
+export function setSessionToken(value?: string) {
+	sessionToken = value;
+}
+
+export async function request(path: string, init: RequestInit = {}) {
+	const method = init.method ?? 'GET';
+	const headers = new Headers(init.headers);
+	if (!['GET', 'HEAD'].includes(method) && sessionToken) headers.set('X-CSRF-Token', sessionToken);
+	const response = await fetch('/api' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store' });
+	if (response.ok) return response;
+	if (response.status === 401 && path !== '/login' && path !== '/session') {
+		window.dispatchEvent(new Event('oppsai-session-ended'));
+	}
+	const body: unknown = await response.json().catch(() => null);
+	const details = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
+	throw new APIError(response.status, typeof details?.error === 'string' ? details.error : 'Request failed (' + response.status + ')', details);
+}
+
+export async function api<T = void>(path: string, method = 'GET', body?: unknown): Promise<T> {
+	const response = await request(path, {
+		method,
+		...(body === undefined ? {} : {
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body)
+		})
+	});
+	if (response.status === 204) return undefined as T;
+	return response.json() as Promise<T>;
+}
+
+export function websocket(path: string) {
+	const url = new URL('/api' + path, window.location.href);
+	url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+	return new WebSocket(url);
+}
+
+export function errorMessage(error: unknown) {
+	return error instanceof Error ? error.message : 'The operation failed.';
+}
+
+export function formatBytes(value?: number | null) {
+	if (value == null) return '—';
+	const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+	const exponent = value === 0 ? 0 : Math.max(0, Math.min(Math.floor(Math.log(Math.abs(value)) / Math.log(1024)), units.length - 1));
+	return (value / 1024 ** exponent).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ' + units[exponent];
+}
+
+export function formatDate(value: string) {
+	const date = new Date(value);
+	return Number.isNaN(date.valueOf()) ? '—' : date.toLocaleString();
+}
+
+export function pathParam(path: string) {
+	return '?path=' + encodeURIComponent(path);
+}

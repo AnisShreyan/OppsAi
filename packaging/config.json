@@ -1,0 +1,7 @@
+{
+  "listen": "127.0.0.1:8088",
+  "origin": "http://127.0.0.1:8088",
+  "database": "/var/lib/oppsai/oppsai.db",
+  "workspace": "/srv/oppsai/projects",
+  "agentSocket": "/run/oppsai-agent/agent.sock"
+}

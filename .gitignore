@@ -1,0 +1,8 @@
+/dist/
+/web/build/
+/web/.svelte-kit/
+/web/node_modules/
+*.db
+*.db-shm
+*.db-wal
+/build/

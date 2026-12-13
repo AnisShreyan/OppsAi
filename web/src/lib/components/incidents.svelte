@@ -1,0 +1,72 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { RefreshCw, RotateCw, Sparkles } from '@lucide/svelte';
+	import { api, errorMessage, formatDate, type Incident } from '../api';
+	import Button from './ui/button.svelte';
+	import State from './state.svelte';
+	import Recovery from './incident-recovery.svelte';
+
+	let { onassist }: { onassist: (prompt: string) => void } = $props();
+	let incidents = $state<Incident[]>([]);
+	let loading = $state(true);
+	let error = $state('');
+	let reviewing = $state<Incident>();
+	let refreshAfterReview = false;
+
+	async function load() {
+		error = '';
+		loading = true;
+		try {
+			incidents = await api<Incident[]>('/incidents') ?? [];
+		} catch (cause) {
+			error = errorMessage(cause);
+		} finally {
+			loading = false;
+		}
+	}
+
+	function closeReview() {
+		reviewing = undefined;
+		if (refreshAfterReview) {
+			refreshAfterReview = false;
+			void load();
+		}
+	}
+
+	onMount(() => { void load(); });
+</script>
+
+<div class="toolbar">
+	<Button class="push" onclick={load} disabled={loading}><RefreshCw size={16} /> Refresh</Button>
+</div>
+<State {loading} {error} empty={!incidents.length ? 'No incidents have been recorded.' : undefined} retry={load} />
+{#if !loading && !error}
+	<div class="incident-list">
+		{#each incidents as incident (incident.id)}
+			<article class="panel incident">
+				<div class="incident-heading">
+					<div class="actions">
+						<span class:severe={['critical', 'high'].includes(incident.severity)} class="status-pill">{incident.severity}</span>
+						<span class="status-pill">{incident.status}</span>
+					</div>
+					<div class="actions">
+						{#if incident.status === 'active' && incident.service}
+							<Button onclick={() => reviewing = incident}><RotateCw size={16} /> Review restart</Button>
+						{/if}
+						<Button onclick={() => onassist('Help diagnose incident ' + incident.title + '. Incident status: ' + incident.status + '. Suggest evidence to collect and recovery steps.')}><Sparkles size={16} /> Diagnose with AI</Button>
+					</div>
+				</div>
+				<h2>{incident.title}</h2>
+				<p>{incident.summary}</p>
+				<dl class="incident-dates">
+					<div><dt>First seen</dt><dd>{formatDate(incident.firstSeen)}</dd></div>
+					<div><dt>Last seen</dt><dd>{formatDate(incident.lastSeen)}</dd></div>
+				</dl>
+			</article>
+		{/each}
+	</div>
+{/if}
+
+{#if reviewing}
+	<Recovery incident={reviewing} onclose={closeReview} onverified={() => refreshAfterReview = true} />
+{/if}

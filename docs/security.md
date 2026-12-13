@@ -1,0 +1,9 @@
+# Security model
+
+- Only loopback is accepted as the dashboard bind address. Use an SSH tunnel or a trusted HTTPS proxy with an exact configured browser origin.
+- Argon2id hashes have randomly generated salts. Session cookies use Secure, HttpOnly, SameSite Strict and a host-only prefix. The database stores a token digest and expires sessions after 12 hours. Password reset revokes every dashboard session.
+- The API authenticates protected operations and checks exact origins on mutations and WebSockets. Mutations require a session-specific CSRF token. Login attempts and concurrent password hashing are bounded.
+- The service agent verifies Linux Unix peer credentials in addition to filesystem socket ownership. It accepts typed operations. The root-owned service allowlist uses one exact systemd unit name per line at `/etc/oppsai/managed-units`. The installer creates a restricted empty allowlist. Choose units with trusted root-owned definitions and trusted executable paths and restart the agent after changing the allowlist.
+- Browser terminals use a separate `oppsai-shell` account and the project workspace. Terminal commands have the OS permissions of that account. The dashboard file API limits paths to the project workspace and rejects symlink, hardlink and special-file access. Protect application credentials through OS ownership and separate directories.
+- The optional Codex process runs as the dashboard identity with command execution, connectors and web tools disabled, restricted read access and approval requests declined. Its typed diagnostic tool returns aggregate metrics. Treat prompts and any manually shared log text as data destined for the configured provider.
+- Releases are verified by signature and archive checksum before installation. Bootstrap trust depends on how the user receives the installer and its signing key.
