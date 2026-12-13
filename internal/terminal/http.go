@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -58,6 +59,11 @@ func (h *Handler) connect(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	pty, err := h.client.Terminal(ctx, path)
 	if err != nil {
+		if errors.Is(err, agent.ErrForbidden) {
+			h.record(r, path, "forbidden")
+			_ = conn.Close(websocket.StatusPolicyViolation, "project path is invalid or protected")
+			return
+		}
 		h.record(r, path, "unavailable")
 		_ = conn.Close(websocket.StatusTryAgainLater, "Linux terminal is unavailable")
 		return

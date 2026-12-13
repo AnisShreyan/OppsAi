@@ -4,9 +4,13 @@ package agent
 
 import (
 	"context"
+	"encoding/hex"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/AnisShreyan/OppsAi/internal/platform"
 )
@@ -66,11 +70,17 @@ func parseProcesses(raw string) []platform.Service {
 	return result
 }
 
-const dockerSocket = "unix:///run/docker.sock"
+const dockerSocket = "/run/docker.sock"
 
 func listContainers(ctx context.Context) []platform.Service {
+	socket, err := os.Lstat(dockerSocket)
+	if err != nil || socket.Mode()&os.ModeSocket == 0 || socket.Sys().(*syscall.Stat_t).Uid != 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	const template = "{{.ID}}\t{{.Names}}\t{{.State}}"
-	raw, err := command(ctx, "/usr/bin/docker", "--host", dockerSocket, "--config", "/run/oppsai-agent/docker-cli",
+	raw, err := command(ctx, "/usr/bin/docker", "--host", "unix://"+dockerSocket, "--config", "/run/oppsai-agent/docker-cli",
 		"container", "ls", "--all", "--no-trunc", "--last", "100", "--format", template)
 	if err != nil {
 		return nil
@@ -85,9 +95,15 @@ func parseContainers(raw string) []platform.Service {
 		if len(fields) != 3 || len(fields[0]) != 64 || fields[1] == "" || fields[2] == "" {
 			continue
 		}
+		if _, err := hex.DecodeString(fields[0]); err != nil {
+			continue
+		}
 		result = append(result, platform.Service{
 			Name: fields[1], Kind: "docker", Status: fields[2],
 		})
+		if len(result) == 100 {
+			break
+		}
 	}
 	return result
 }
