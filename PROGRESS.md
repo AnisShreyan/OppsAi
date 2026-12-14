@@ -3,6 +3,7 @@
 ## Track F draft PR CI · 2026-12-14
 
 - Both native Ubuntu jobs passed frontend, Go, and installer verification checks before the lifecycle smoke test rejected the hosted runner's group-writable `/usr/local/bin`. CI now removes group and other write access from that directory on the disposable runners after building the fixture. The production installer still rejects unsafe permissions. [Failing CI run](https://github.com/AnisShreyan/OppsAi/actions/runs/49217861790) · [Draft PR checks](https://github.com/AnisShreyan/OppsAi/pull/6/checks)
+- The next run passed ARM64. AMD64 passed installation and signed upgrade, then the deliberately failing candidate exhausted systemd's start budget and prevented the restored dashboard from starting. The installer now clears the two units' failed states and start counters after rollback while retaining the database recovery marker. The smoke test uses a fixed start limit to cover recovery after repeated failures. [AMD64 job log](https://github.com/AnisShreyan/OppsAi/actions/runs/49218365918/job/151413985846)
 - **Production signing and native AMD64 acceptance remain pending.** The CI installation smoke test does not cover reboot persistence. The PR remains draft, with no release workflow dispatch or publication.
 
 ## Track F production signing settings recheck · 2026-12-14

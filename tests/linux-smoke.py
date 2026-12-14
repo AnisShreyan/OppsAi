@@ -439,7 +439,23 @@ def test_upgrade(fixture, password, original_config):
     with sqlite3.connect(f"file:{snapshots[0]}?mode=ro", uri=True) as backup:
         require(backup.execute("PRAGMA quick_check").fetchone() == ("ok",), "Upgrade snapshot did not verify")
 
-    env["OPPSAI_RELEASE_DIR"] = str(fixture / "broken")
+    # Keep the candidate's failures in the rate limit window through recovery.
+    drop_in_dir = Path("/run/systemd/system/oppsai.service.d")
+    drop_in_dir.mkdir(exist_ok=True)
+    drop_in = drop_in_dir / "90-oppsai-smoke-start-limit.conf"
+    with drop_in.open("x") as file:
+        file.write("[Unit]\nStartLimitIntervalSec=5min\nStartLimitBurst=3\n")
+    try:
+        subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=20)
+        subprocess.run(["systemctl", "reset-failed", UNITS[0]], check=True, timeout=20)
+        env["OPPSAI_RELEASE_DIR"] = str(fixture / "broken")
+        failed_upgrade_smoke(installer, env, password)
+    finally:
+        drop_in.unlink()
+        subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=20)
+
+
+def failed_upgrade_smoke(installer, env, password):
     result = subprocess.run([str(installer), "--update", "v0.1.0-alpha.2"], env=env, capture_output=True, text=True, timeout=110)
     require(result.returncode != 0 and "previous executables are in place" in result.stderr, result.stderr)
     require((INSTALL_ROOT / "current").readlink() == Path("releases/v0.1.0-alpha.1"), "Rollback selected the wrong release")

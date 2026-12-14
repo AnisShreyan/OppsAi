@@ -74,7 +74,7 @@ The recovery record at `/usr/local/lib/oppsai/.update-pending` identifies the pr
 
 1. Confirm the installer has exited, then stop both units with `sudo systemctl stop oppsai.service oppsai-agent.service`. Read the recovery record and the journal. Keep the current database and any `-wal` or `-shm` sidecars together in a private recovery directory before restoring the snapshot.
 2. Verify the snapshot with `sqlite3 -readonly /path/from/recovery/record/oppsai.db 'PRAGMA quick_check;'`. Restore it to the configured database location with owner and group `oppsai`, mode `0600`, and no stale sidecars at that location.
-3. Inspect `readlink /usr/local/lib/oppsai/current`. If it selects the candidate, use `sudo ln -sfn releases/PREVIOUS_TAG /usr/local/lib/oppsai/current` with the exact tag in the record. After the database and selected version agree, remove `/usr/local/lib/oppsai/.update-pending`, run `sudo systemctl daemon-reload`, and start both services. Confirm health with `sudo -u oppsai oppsai doctor`.
+3. Inspect `readlink /usr/local/lib/oppsai/current`. If it selects the candidate, use `sudo ln -sfn releases/PREVIOUS_TAG /usr/local/lib/oppsai/current` with the exact tag in the record. After the database and selected version agree, remove `/usr/local/lib/oppsai/.update-pending` and run `sudo systemctl daemon-reload`. Run `sudo systemctl reset-failed oppsai.service oppsai-agent.service` to clear any start-rate limit left by the failed upgrade, then start both services. Confirm health with `sudo -u oppsai oppsai doctor`.
 
 ## Publish static projects through an existing HTTPS proxy
 

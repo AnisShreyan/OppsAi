@@ -453,6 +453,8 @@ main() {
         fail "Updated services failed their health check and could not be stopped. The backup is $backup_dir/oppsai.db."
       switch_release "$current_version"
       systemctl daemon-reload
+      # The failed candidate may have exhausted the start budget for these unit names.
+      systemctl reset-failed oppsai.service oppsai-agent.service || true
       fail "Updated services failed their health check. The previous executables are in place and OppsAi is stopped. Review the logs and restore the pre-update database from $backup_dir/oppsai.db before restarting."
     fi
     fail 'The dashboard or agent failed its health check. Inspect journalctl -u oppsai -u oppsai-agent.'
