@@ -1,5 +1,10 @@
 # Verification and progress
 
+## Track F draft PR CI · 2026-12-14
+
+- Both native Ubuntu jobs passed frontend, Go, and installer verification checks before the lifecycle smoke test rejected the hosted runner's group-writable `/usr/local/bin`. CI now removes group and other write access from that directory on the disposable runners after building the fixture. The production installer still rejects unsafe permissions. [Failing CI run](https://github.com/AnisShreyan/OppsAi/actions/runs/49217861790) · [Draft PR checks](https://github.com/AnisShreyan/OppsAi/pull/6/checks)
+- **Production signing and native AMD64 acceptance remain pending.** The CI installation smoke test does not cover reboot persistence. The PR remains draft, with no release workflow dispatch or publication.
+
 ## Track F production signing settings recheck · 2026-12-14
 
 - After the operator reported saving the settings in `AnisShreyan/OppsAi`, a fresh read-only check of the signed-in repository settings still showed no `release-signing` environment and no tag rulesets. A separate public API request with a fresh query returned zero environments, HTTP 404 for `release-signing`, and an empty ruleset list. [Environments](https://github.com/AnisShreyan/OppsAi/settings/environments) · [Rulesets](https://github.com/AnisShreyan/OppsAi/settings/rules)

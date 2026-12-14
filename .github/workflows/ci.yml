@@ -61,6 +61,8 @@ jobs:
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           test "$(cat /proc/1/comm)" = systemd
           bash tests/package-fixture.sh "$RUNNER_TEMP/oppsai-fixture" "$BUILD_ARCH" --lifecycle
+          # The hosted image permits group writes here for tool setup. The installer requires a protected path.
+          sudo chmod go-w /usr/local/bin
           sudo env OPPSAI_DISPOSABLE_TEST=1 python3 tests/linux-smoke.py "$RUNNER_TEMP/oppsai-fixture"
       - name: Inspect service failures
         if: failure()
