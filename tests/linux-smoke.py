@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise a fresh, disposable systemd host using a local signed package."""
+import argparse
 import base64
 import errno
 import hashlib
@@ -12,12 +13,12 @@ from pathlib import Path
 import pty
 import secrets
 import select
+import shutil
 import signal
 import socket
 import sqlite3
 import stat
 import subprocess
-import sys
 import termios
 import threading
 import time
@@ -26,6 +27,13 @@ import urllib.request
 
 ORIGIN = "http://127.0.0.1:8088"
 USERNAME = "smoke-admin"
+CLI = "/usr/local/bin/oppsai"
+INSTALL_ROOT = Path("/usr/local/lib/oppsai")
+CONFIG = Path("/etc/oppsai/config.json")
+DATABASE = Path("/var/lib/oppsai/oppsai.db")
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+REBOOT_STATE = Path("/var/lib/oppsai-smoke")
+UNITS = ("oppsai.service", "oppsai-agent.service")
 
 
 def require(condition, message):
@@ -34,14 +42,21 @@ def require(condition, message):
 
 
 def install_interactive(installer, env, password):
+    command = ["bash", "-o", "pipefail", "-c",
+               'curl --disable --fail --silent --show-error -- "$1" | bash', "bootstrap", installer.as_uri()]
+    interactive(command, env, password, username=USERNAME)
+
+
+def interactive(command, env, password, username=None):
     prompts = [
-        (b"Username: ", USERNAME.encode(), False),
         (b"Password (at least 12 bytes): ", password, True),
         (b"Confirm password: ", password, True),
     ]
+    if username is not None:
+        prompts.insert(0, (b"Username: ", username.encode(), False))
     child, terminal = pty.fork()
     if child == 0:
-        os.execvpe("bash", ["bash", str(installer)], env)
+        os.execvpe(command[0], command, env)
 
     output = bytearray()
     scanned = 0
@@ -84,10 +99,10 @@ def install_interactive(installer, env, password):
             os.waitpid(child, 0)
         print(output.replace(password, b"[redacted]").decode(errors="replace"), flush=True)
 
-    require(child_status is not None, "Interactive installer timed out")
-    require(os.waitstatus_to_exitcode(child_status) == 0, "Interactive installer failed")
-    require(not prompts, "Installer did not collect all three inputs")
-    require(password not in output, "Installer echoed the test password")
+    require(child_status is not None, "Interactive command timed out")
+    require(os.waitstatus_to_exitcode(child_status) == 0, "Interactive command failed")
+    require(not prompts, "Interactive command did not collect all inputs")
+    require(password not in output, "Interactive command echoed the test password")
 
 
 def request(path, method="GET", payload=None, headers=None, expect=200):
@@ -354,15 +369,19 @@ def backend_smoke(password):
     request("/api/session", headers=auth, expect=401)
 
 
-def main():
-    require(len(sys.argv) == 2, "Usage: linux-smoke.py FIXTURE_DIRECTORY")
-    require(os.getenv("OPPSAI_DISPOSABLE_TEST") == "1", "This test requires an explicitly disposable systemd host")
-    require(os.geteuid() == 0 and Path("/run/systemd/system").is_dir(), "Run as root on a disposable systemd host")
-    require(not os.path.lexists("/usr/local/lib/oppsai"), "Expected a fresh host without OppsAi")
-    fixture = Path(sys.argv[1]).resolve(strict=True)
-    installer = fixture / "payload" / "install.sh"
+def login(password, expect=200):
+    headers, _ = request("/api/login", "POST", {"username": USERNAME, "password": password.decode()}, expect=expect)
+    if expect == 200:
+        return {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+    return None
+
+
+def install_smoke(fixture, password):
+    require(not os.path.lexists(INSTALL_ROOT), "Expected a fresh host without OppsAi")
+    installer = fixture / "install.sh"
+    if not installer.is_file():
+        installer = fixture / "payload" / "install.sh"
     env = {**os.environ, "OPPSAI_RELEASE_DIR": str(fixture)}
-    password = secrets.token_urlsafe(32).encode()
 
     install_interactive(installer, env, password)
     socket_info = Path("/run/oppsai-agent/agent.sock").stat()
@@ -372,25 +391,170 @@ def main():
         "Agent socket ownership or permissions differ from the protected contract",
     )
 
-    for unit in ("oppsai.service", "oppsai-agent.service"):
+    for unit in UNITS:
         subprocess.run(["systemctl", "is-enabled", "--quiet", unit], check=True, timeout=10)
-    config = Path("/etc/oppsai/config.json")
-    original_config = config.read_bytes()
+    original_config = CONFIG.read_bytes()
     subprocess.run(["bash", str(installer)], env=env, stdin=subprocess.DEVNULL, start_new_session=True, check=True, timeout=60)
-    require(config.read_bytes() == original_config, "Reinstall changed the existing configuration")
+    require(CONFIG.read_bytes() == original_config, "Reinstall changed the existing configuration")
+    installed_script = INSTALL_ROOT / "current/install.sh"
+    original_mode = stat.S_IMODE(installed_script.stat().st_mode)
+    installed_script.chmod(original_mode | stat.S_IWGRP)
+    try:
+        result = subprocess.run([CLI, "update", "v0.1.0-alpha"], capture_output=True, text=True, timeout=20)
+        require(result.returncode != 0 and "unsafe installed path" in result.stderr,
+                "Root updater accepted a group-writable installer")
+        result = subprocess.run(["bash", str(installer)], env=env, capture_output=True, text=True, timeout=20)
+        require(result.returncode != 0 and "Unsafe write permissions" in result.stderr,
+                "Bootstrap accepted a group-writable installed file")
+    finally:
+        installed_script.chmod(original_mode)
     same_version = subprocess.run(
-        ["bash", str(installer), "--update", "v0.1.0-alpha"],
-        env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+        [CLI, "update", "v0.1.0-alpha"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
     )
     require(same_version.returncode != 0 and "Choose a version newer" in same_version.stderr
             and "dpkg: warning" not in same_version.stderr, "Installer did not cleanly reject a same-version upgrade")
     backend_smoke(password)
-    subprocess.run(["/usr/local/bin/oppsai", "uninstall", "--yes"], check=True, timeout=60)
-    require(not os.path.lexists("/usr/local/bin/oppsai"), "Uninstall left the managed CLI in place")
-    require(config.read_bytes() == original_config, "Uninstall changed the existing configuration")
-    require(Path("/var/lib/oppsai/oppsai.db").is_file(), "Uninstall removed the credentials database")
+    print("Verified piped signed installation, boot enablement, sign-in, file and project management, PTY, monitoring, recovery, static rollback, SQLite backup and reinstall.", flush=True)
+    return original_config
+
+
+def check_persisted_project(password):
+    _, body = request("/api/projects", headers=login(password))
+    require(any(project["path"] == "acceptance-project" for project in json.loads(body)), "Project data was lost")
+
+
+def test_upgrade(fixture, password, original_config):
+    installer = INSTALL_ROOT / "current/install.sh"
+    env = {**os.environ, "OPPSAI_RELEASE_DIR": str(fixture / "upgrade")}
+    subprocess.run([str(installer), "--update", "v0.1.0-alpha.1"], env=env, check=True, timeout=90)
+    _, body = request("/healthz")
+    require(json.loads(body)["version"] == "v0.1.0-alpha.1", "The expected upgrade version did not answer")
+    require(CONFIG.read_bytes() == original_config, "Upgrade changed configuration")
+    check_persisted_project(password)
+    for version in ("v0.1.0-alpha", "v0.1.0-alpha.1"):
+        result = subprocess.run([CLI, "update", version], capture_output=True, text=True, timeout=20)
+        require(result.returncode != 0 and "Choose a version newer" in result.stderr, "Non-increasing version was accepted")
+    snapshots = list(DATABASE.parent.glob("update-backup.v0.1.0-alpha.*/oppsai.db"))
+    require(len(snapshots) == 1, "Upgrade did not save exactly one pre-update snapshot")
+    with sqlite3.connect(f"file:{snapshots[0]}?mode=ro", uri=True) as backup:
+        require(backup.execute("PRAGMA quick_check").fetchone() == ("ok",), "Upgrade snapshot did not verify")
+
+    # Keep the candidate's failures in the rate limit window through recovery.
+    drop_in_dir = Path("/run/systemd/system/oppsai.service.d")
+    drop_in_dir.mkdir(exist_ok=True)
+    drop_in = drop_in_dir / "90-oppsai-smoke-start-limit.conf"
+    with drop_in.open("x") as file:
+        file.write("[Unit]\nStartLimitIntervalSec=5min\nStartLimitBurst=3\n")
+    try:
+        subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=20)
+        subprocess.run(["systemctl", "reset-failed", UNITS[0]], check=True, timeout=20)
+        env["OPPSAI_RELEASE_DIR"] = str(fixture / "broken")
+        failed_upgrade_smoke(installer, env, password)
+    finally:
+        drop_in.unlink()
+        subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=20)
+
+
+def failed_upgrade_smoke(installer, env, password):
+    result = subprocess.run([str(installer), "--update", "v0.1.0-alpha.2"], env=env, capture_output=True, text=True, timeout=110)
+    require(result.returncode != 0 and "previous executables are in place" in result.stderr, result.stderr)
+    require((INSTALL_ROOT / "current").readlink() == Path("releases/v0.1.0-alpha.1"), "Rollback selected the wrong release")
+    for unit in UNITS:
+        require(subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode != 0, f"{unit} remained running")
+    pending = INSTALL_ROOT / ".update-pending"
+    require(pending.is_file(), "The failed update left no recovery record")
+    permit = Path("/run/oppsai-update-activation")
+    require(not os.path.lexists(permit), "Failed update left the activation permit behind")
+    permit.touch(exist_ok=False)
+    try:
+        subprocess.run(["systemctl", "start", *UNITS], check=True, timeout=20)
+        for unit in UNITS:
+            require(subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode != 0,
+                    f"systemd started {unit} with a pending recovery and a stale permit")
+    finally:
+        permit.unlink()
+    snapshot = Path(pending.read_text().split("Pre-update snapshot: ", 1)[1].strip())
+    with sqlite3.connect(f"file:{snapshot}?mode=ro", uri=True) as backup:
+        require(backup.execute("PRAGMA quick_check").fetchone() == ("ok",), "Rollback snapshot did not verify")
+    recovered = DATABASE.with_name(".smoke-recovered.db")
+    subprocess.run(["runuser", "-u", "oppsai", "--", "cp", str(snapshot), str(recovered)], check=True, timeout=20)
+    for suffix in ("-shm", "-wal"):
+        DATABASE.with_name(DATABASE.name + suffix).unlink(missing_ok=True)
+    recovered.replace(DATABASE)
+    pending.unlink()
+    subprocess.run(["systemctl", "start", *UNITS], check=True, timeout=20)
+    wait_for_dashboard("v0.1.0-alpha.1")
+    check_persisted_project(password)
+    print("Verified signed upgrade, preserved config and projects, rejected equal/downgrade versions, failed activation, and recovery from a checked SQLite snapshot.", flush=True)
+
+
+def wait_for_dashboard(version):
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        try:
+            _, body = request("/healthz")
+        except (TimeoutError, urllib.error.URLError):
+            time.sleep(1)
+            continue
+        require(json.loads(body)["version"] == version, "An unexpected dashboard version answered")
+        return
+    raise RuntimeError("Dashboard failed to start")
+
+
+def test_password_reset(password):
+    old_session = login(password)
+    replacement = secrets.token_urlsafe(32).encode()
+    interactive(["runuser", "-u", "oppsai", "--", CLI, "password-reset"], os.environ, replacement)
+    request("/api/session", headers=old_session, expect=401)
+    login(password, expect=401)
+    check_persisted_project(replacement)
+    print("Verified interactive password recovery, old password rejection and session revocation.", flush=True)
+
+
+def uninstall_smoke(original_config):
+    subprocess.run([CLI, "uninstall", "--yes"], check=True, timeout=60)
+    require(not os.path.lexists(CLI), "Uninstall left the managed CLI in place")
+    for unit in UNITS:
+        require(subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode != 0, f"Uninstall left {unit} running")
+        for directory in ("/etc/systemd/system", "/etc/systemd/system/multi-user.target.wants"):
+            require(not os.path.lexists(Path(directory) / unit), f"Uninstall left a unit link for {unit}")
+    require(CONFIG.read_bytes() == original_config, "Uninstall changed the existing configuration")
+    require(DATABASE.is_file(), "Uninstall removed the credentials database")
     require(Path("/srv/oppsai/projects/smoke.txt").read_bytes() == b"fixture", "Uninstall removed project data")
-    print("Verified signed installation, login, host data, file and project management, PTY, HTTP monitoring, verified recovery, static rollback, SQLite backup, reinstall and data-preserving uninstall.")
+    print("Verified data-preserving uninstall.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", type=Path)
+    parser.add_argument("--phase", choices=("all", "before-reboot", "after-reboot"), default="all")
+    args = parser.parse_args()
+    require(os.getenv("OPPSAI_DISPOSABLE_TEST") == "1", "This test requires an explicitly disposable systemd host")
+    require(os.geteuid() == 0 and Path("/run/systemd/system").is_dir(), "Run as root on a disposable systemd host")
+    fixture = args.fixture.resolve(strict=True)
+    if args.phase == "after-reboot":
+        require(BOOT_ID.read_bytes() != (REBOOT_STATE / "boot").read_bytes(), "Guest did not reboot")
+        password = (REBOOT_STATE / "password").read_bytes()
+        original_config = (REBOOT_STATE / "config").read_bytes()
+        wait_for_dashboard("v0.1.0-alpha")
+        subprocess.run(["systemctl", "is-active", "--quiet", UNITS[1]], check=True, timeout=10)
+        require(CONFIG.read_bytes() == original_config, "Reboot changed configuration")
+        check_persisted_project(password)
+        shutil.rmtree(REBOOT_STATE)
+        print("Verified boot ID changed and systemd restarted both packaged services with existing data.", flush=True)
+    else:
+        password = secrets.token_urlsafe(32).encode()
+        original_config = install_smoke(fixture, password)
+    if args.phase == "before-reboot":
+        REBOOT_STATE.mkdir(mode=0o700)
+        (REBOOT_STATE / "boot").write_bytes(BOOT_ID.read_bytes())
+        (REBOOT_STATE / "password").write_bytes(password)
+        (REBOOT_STATE / "config").write_bytes(original_config)
+        return
+    if (fixture / "upgrade").is_dir():
+        test_upgrade(fixture, password, original_config)
+    test_password_reset(password)
+    uninstall_smoke(original_config)
 
 
 if __name__ == "__main__":

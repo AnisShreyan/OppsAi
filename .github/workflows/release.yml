@@ -2,6 +2,12 @@ name: Prepare draft release
 
 on:
   workflow_dispatch:
+    inputs:
+      stage_draft:
+        description: Stage a GitHub draft after verification
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -15,9 +21,11 @@ jobs:
     if: github.ref_type == 'tag'
     uses: ./.github/workflows/ci.yml
 
-  draft:
+  prepare:
     needs: test
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release-signing
     permissions:
       contents: write
     steps:
@@ -25,6 +33,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check that the release tag belongs to main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - name: Verify the approved public key and render the installer
+        env:
+          OPPSAI_RELEASE_PUBLIC_KEY_PEM: ${{ vars.OPPSAI_RELEASE_PUBLIC_KEY_PEM }}
+          OPPSAI_RELEASE_PUBLIC_KEY_SHA256: ${{ vars.OPPSAI_RELEASE_PUBLIC_KEY_SHA256 }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$OPPSAI_RELEASE_PUBLIC_KEY_PEM" > "$RUNNER_TEMP/oppsai-release.pub"
+          bash scripts/release-key-fingerprint.sh "$RUNNER_TEMP/oppsai-release.pub" "$OPPSAI_RELEASE_PUBLIC_KEY_SHA256"
+          bash scripts/render-installer.sh "$RUNNER_TEMP/oppsai-release.pub" build/release/install.sh "$GITHUB_REF_NAME"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
@@ -37,35 +56,45 @@ jobs:
         run: |
           npm --prefix web ci
           npm --prefix web run build
-      - name: Prepare signing key and verified installer
-        env:
-          OPPSAI_RELEASE_SIGNING_KEY_PEM: ${{ secrets.OPPSAI_RELEASE_SIGNING_KEY_PEM }}
-          OPPSAI_RELEASE_PUBLIC_KEY_PEM: ${{ vars.OPPSAI_RELEASE_PUBLIC_KEY_PEM }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          [[ $RELEASE_TAG =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(alpha|beta|rc)(\.(0|[1-9][0-9]{0,8}))?)?$ ]]
-          [[ -n $OPPSAI_RELEASE_SIGNING_KEY_PEM && -n $OPPSAI_RELEASE_PUBLIC_KEY_PEM ]]
-          umask 077
-          signing_key="$RUNNER_TEMP/oppsai-release.key"
-          trusted_key="$RUNNER_TEMP/oppsai-release.pub"
-          printf '%s\n' "$OPPSAI_RELEASE_SIGNING_KEY_PEM" > "$signing_key"
-          printf '%s\n' "$OPPSAI_RELEASE_PUBLIC_KEY_PEM" > "$trusted_key"
-          openssl pkey -passin pass: -in "$signing_key" -pubout > "$RUNNER_TEMP/oppsai-derived.pub"
-          openssl pkey -pubin -in "$trusted_key" -pubout | cmp - "$RUNNER_TEMP/oppsai-derived.pub"
-          # Confirm the intended detached digest signature algorithm works with this key.
-          printf 'OppsAi release signing check' > "$RUNNER_TEMP/oppsai-signing-check"
-          openssl dgst -sha256 -sign "$signing_key" -out "$RUNNER_TEMP/oppsai-signing-check.sig" "$RUNNER_TEMP/oppsai-signing-check"
-          openssl dgst -sha256 -verify "$trusted_key" -signature "$RUNNER_TEMP/oppsai-signing-check.sig" "$RUNNER_TEMP/oppsai-signing-check"
-          bash scripts/render-installer.sh "$trusted_key" build/release/install.sh
-          printf 'OPPSAI_SIGNING_KEY_FILE=%s\n' "$signing_key" >> "$GITHUB_ENV"
-      - name: Build, sign and stage the draft release
+      - name: Build both Linux architectures without signing or publishing
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
         with:
           version: v2.20.6
-          args: release --clean
+          args: release --clean --skip=publish,sign
+      - name: Sign checksums and the standalone installer
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Remove signing material
-        if: always()
-        run: rm -f -- "$RUNNER_TEMP/oppsai-release.key"
+          OPPSAI_RELEASE_SIGNING_KEY_PEM: ${{ secrets.OPPSAI_RELEASE_SIGNING_KEY_PEM }}
+          OPPSAI_RELEASE_PUBLIC_KEY_PEM: ${{ vars.OPPSAI_RELEASE_PUBLIC_KEY_PEM }}
+          OPPSAI_RELEASE_PUBLIC_KEY_SHA256: ${{ vars.OPPSAI_RELEASE_PUBLIC_KEY_SHA256 }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$OPPSAI_RELEASE_PUBLIC_KEY_PEM" > "$RUNNER_TEMP/oppsai-release.pub"
+          bash scripts/release-key-fingerprint.sh "$RUNNER_TEMP/oppsai-release.pub" "$OPPSAI_RELEASE_PUBLIC_KEY_SHA256"
+          cp -- build/release/install.sh dist/install.sh
+          bash scripts/sign-packages.sh "$GITHUB_REF_NAME" dist "$RUNNER_TEMP/oppsai-release.pub"
+      - name: Verify release archives before staging
+        run: |
+          set -euo pipefail
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/oppsai-release.pub" -signature dist/install.sh.sig dist/install.sh
+          bash scripts/verify-packages.sh "$GITHUB_REF_NAME" dist dist/install.sh
+      - name: Stage draft with the verified assets
+        if: ${{ inputs.stage_draft }}
+        run: |
+          set -euo pipefail
+          tag_ref="refs/tags/$GITHUB_REF_NAME"
+          remote_commit=$(git ls-remote --exit-code origin "$tag_ref" "$tag_ref^{}" | awk -v ref="$tag_ref" '
+            $2 == ref { direct = $1 }
+            $2 == ref "^{}" { peeled = $1 }
+            END { print (peeled == "" ? direct : peeled) }
+          ')
+          if [[ $remote_commit != "$(git rev-parse HEAD)" ]]; then
+            printf 'Release tag moved after checkout. Start a new reviewed run.\n' >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --prerelease --title "$GITHUB_REF_NAME" --generate-notes \
+            dist/install.sh dist/install.sh.sig dist/checksums.txt dist/checksums.txt.sig \
+            "dist/oppsai_${GITHUB_REF_NAME#v}_linux_amd64.tar.gz" \
+            "dist/oppsai_${GITHUB_REF_NAME#v}_linux_arm64.tar.gz"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
