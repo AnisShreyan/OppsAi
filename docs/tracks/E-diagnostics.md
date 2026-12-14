@@ -1,3 +1,13 @@
 # Track E. Monitoring, events and recovery
 
 Own host sampling, incident retention, Codex provider, typed diagnostics, and recovery operations. Persist incident transitions independently of model use. Bound model input, tool outputs, and subprocess lifetimes. Disable personal account sign-in until a documented remote flow can be verified. Bind a proposed service restart to its exact target, incident, approval expiration, and approving dashboard session. Require positive verification before recording successful recovery.
+
+## Integration
+
+Install the matching dashboard and Linux management agent together. The dashboard applies migration `005_auto_recovery.sql` during startup. The management agent reads exact service names from the root-owned `/etc/oppsai/managed-units`. Recovery uses the agent's typed single-unit inspection and conditional restart operations. The agent checks the canonical systemd identity and rechecks failed status immediately before dispatch. OppsAi verifies two consecutive active or running observations with the same positive MainPID. This measures systemd process recovery. Application readiness is measured separately by configured project health checks.
+
+Host monitoring runs every 15 seconds. Service and host incidents open or resolve after two consecutive matching observations, use one active record per fingerprint and retain resolved records for 30 days. Missing or transitional service observations leave existing incidents open. AI diagnosis is requested explicitly in the incident review. The model can recommend observing the service or restarting that exact service. A restart plan expires after two minutes and requires explicit confirmation from the originating dashboard session.
+
+To opt in to auto-healing, add `"autoRestartUnits": ["example.service"]` to `/etc/oppsai/config.json` and restart the dashboard. Use at most eight exact names from the agent's root-owned allowlist. Both policies must authorize the unit. The worker considers only an active service incident with a fresh failed state. It persists one automatic attempt per incident, enforces a 15-minute cooldown per unit, audits the preapproved dispatch and records the observed outcome. Manual and automatic recovery share an in-process per-unit guard. The default list is empty.
+
+See the [optional assistant guide](../assistant.md) for provisioning and authentication. Run `sudo env OPPSAI_DISPOSABLE_TEST=1 python3 tests/track-e-smoke.py FIXTURE REAL_CODEX` only on a fresh disposable systemd host. Build the fixture with `bash tests/package-fixture.sh FIXTURE arm64` or substitute `amd64` for an x86-64 guest. Add `--live-key` for the separately authorized inference test.

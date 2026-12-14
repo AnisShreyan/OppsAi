@@ -135,7 +135,7 @@
 			}
 		} catch (cause) {
 			if (current === generation && id === aiRequest) {
-				status = undefined;
+				if (!status?.pendingLogin) status = undefined;
 				aiError = errorMessage(cause);
 			}
 		} finally {
@@ -229,10 +229,8 @@
 		if (configuringAI && session?.onboarding) onboarding = true;
 	}
 
-	async function refreshAssistant() {
-		const result = await refreshAI();
-		if (result?.connected && configuringAI && !onboarding && session?.onboarding) void finishOnboarding();
-		return result;
+	function assistantConnected() {
+		if (configuringAI && !onboarding && session?.onboarding) void finishOnboarding();
 	}
 
 	async function finishOnboarding() {
@@ -345,23 +343,21 @@
 				{:else if page === 'terminal'}<Terminal />
 				{:else if page === 'files'}<Files onassist={assist} ondirty={(dirty) => editorDirty = dirty} />
 				{:else if page === 'services'}<Services onassist={assist} />
-				{:else if page === 'incidents'}<Incidents onassist={assist} />
+				{:else if page === 'incidents'}<Incidents onassist={assist} aiConnected={status?.connected === true} />
 				{:else if page === 'settings'}
 					<SettingsPage {session} onsession={applySession} onname={(value) => name = value} ai={status} {aiError} {checkingAI} refreshauth={refreshAI} onassist={assist} />
 				{/if}
 			</main>
 		</div>
-		<Assistant open={assistant} bind:draft {status} {aiError} {checkingAI} refresh={refreshAssistant} onclose={closeAssistant} />
+		<Assistant open={assistant} bind:draft {status} {aiError} {checkingAI} refresh={refreshAI} onconnected={assistantConnected} onclose={closeAssistant} />
 	</div>
 	<Dialog open={onboarding} title="Set up AI assistance" onclose={() => {}} locked>
 		<p class="muted">You can manage your VPS manually and connect AI later in Settings.</p>
 		<div class="onboarding-options">
-			<Button disabled title="Personal account availability has not been verified for remote installations.">Connect ChatGPT / Codex account</Button>
-			<p class="support-note">Personal account sign-in is unavailable for this alpha.</p>
 			{#if status?.connected}
 				<Button variant="primary" onclick={finishOnboarding} disabled={onboardingBusy}>Finish setup</Button>
 			{:else}
-				<Button variant="primary" onclick={configureAssistant} disabled={onboardingBusy || checkingAI || status?.available !== true}><Sparkles size={17} /> Configure OpenAI API key</Button>
+				<Button variant="primary" onclick={configureAssistant} disabled={onboardingBusy || checkingAI || status?.available !== true}><Sparkles size={17} /> Connect AI assistant</Button>
 			{/if}
 			{#if checkingAI}<p class="support-note" role="status">Checking assistant availability…</p>{/if}
 			{#if aiError}<State error={aiError} retry={refreshAI} />{/if}

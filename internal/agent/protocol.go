@@ -34,25 +34,37 @@ var (
 )
 
 type Config struct {
-	Socket        string
-	DashboardUser string
-	TerminalUser  string
-	TerminalGroup string
-	ProjectRoot   string
-	Units         string
+	Socket            string
+	DashboardUser     string
+	TerminalUser      string
+	TerminalGroup     string
+	ProjectRoot       string
+	Units             string
+	DeployUser        string
+	DeploySocket      string
+	DeployBuildBus    string
+	ProxySocket       string
+	ProxyUser         string
+	ProxyGateway      string
+	ProxyDomainSuffix string
 }
 
 type request struct {
-	Op     string `json:"op"`
-	Unit   string `json:"unit,omitempty"`
-	Action string `json:"action,omitempty"`
-	Path   string `json:"path,omitempty"`
+	Op       string                    `json:"op"`
+	Unit     string                    `json:"unit,omitempty"`
+	Action   string                    `json:"action,omitempty"`
+	Path     string                    `json:"path,omitempty"`
+	Workload *platform.WorkloadRequest `json:"workload,omitempty"`
+	Domain   *platform.DomainRequest   `json:"domain,omitempty"`
 }
 
 type response struct {
-	Error    string             `json:"error,omitempty"`
-	Services []platform.Service `json:"services,omitempty"`
-	Logs     string             `json:"logs,omitempty"`
+	Error    string                      `json:"error,omitempty"`
+	Services []platform.Service          `json:"services,omitempty"`
+	Logs     string                      `json:"logs,omitempty"`
+	Service  *platform.ServiceDiagnostic `json:"service,omitempty"`
+	Workload *WorkloadReply              `json:"workload,omitempty"`
+	Domain   *platform.DomainRoute       `json:"domain,omitempty"`
 }
 
 func decodeMessage(message []byte, target any) error {
@@ -145,7 +157,11 @@ func (client *Client) exchange(ctx context.Context, req request, keepOpen bool) 
 		_ = conn.Close()
 		return result, nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	handshakeTimeout := time.Now().Add(40 * time.Second)
+	timeout := 40 * time.Second
+	if req.Op == "workload" && req.Workload != nil && req.Workload.Action == "deploy" {
+		timeout = 5*time.Minute + 30*time.Second
+	}
+	handshakeTimeout := time.Now().Add(timeout)
 	if deadline, ok := ctx.Deadline(); ok && deadline.Before(handshakeTimeout) {
 		handshakeTimeout = deadline
 	}
@@ -170,6 +186,8 @@ func (client *Client) exchange(ctx context.Context, req request, keepOpen bool) 
 			return result, nil, ErrForbidden
 		case "unavailable":
 			return result, nil, ErrUnavailable
+		case "conflict":
+			return result, nil, platform.ErrDomainConflict
 		default:
 			return result, nil, ErrOperation
 		}
@@ -190,6 +208,25 @@ func (client *Client) Logs(ctx context.Context, unit string) (string, error) {
 
 func (client *Client) Change(ctx context.Context, unit, action string) error {
 	_, _, err := client.exchange(ctx, request{Op: "change", Unit: unit, Action: action}, false)
+	return err
+}
+
+func (client *Client) InspectService(ctx context.Context, unit string) (platform.ServiceDiagnostic, error) {
+	reply, _, err := client.exchange(ctx, request{Op: "inspect-service", Unit: unit}, false)
+	if errors.Is(err, ErrForbidden) {
+		return platform.ServiceDiagnostic{}, platform.ErrServiceNotManageable
+	}
+	if err != nil {
+		return platform.ServiceDiagnostic{}, err
+	}
+	if reply.Service == nil || reply.Service.Name != unit {
+		return platform.ServiceDiagnostic{}, ErrOperation
+	}
+	return *reply.Service, nil
+}
+
+func (client *Client) RestartFailedService(ctx context.Context, unit string) error {
+	_, _, err := client.exchange(ctx, request{Op: "restart-failed-service", Unit: unit}, false)
 	return err
 }
 

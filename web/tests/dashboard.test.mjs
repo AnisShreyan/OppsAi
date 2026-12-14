@@ -271,7 +271,7 @@ test('completes onboarding after provider connection and handles a truncated ass
 	let connected = false, turns = 0;
 	const { page, requests } = await dashboard(t, {
 		'GET /api/session': () => json({ ...session, onboarding: true }),
-		'GET /api/ai/status': () => json({ ...disconnected, connected }),
+		'GET /api/ai/status': () => json({ ...disconnected, connected, accountType: connected ? 'apiKey' : undefined }),
 		'POST /api/ai/connect': () => { connected = true; return empty; },
 		'PUT /api/settings': () => json(settings),
 		'POST /api/ai/turn': () => ({
@@ -282,10 +282,11 @@ test('completes onboarding after provider connection and handles a truncated ass
 		})
 	});
 	await page.goto(origin);
-	await button(page, 'Configure OpenAI API key').click();
+	await button(page, 'Connect AI assistant').click();
 	assert.equal(requests.some(({ key }) => key === 'PUT /api/settings'), false);
 	await page.getByLabel('OpenAI API key').fill('sk-test-credential-for-fixture');
 	await button(page, 'Connect API key').click();
+	await visible(page.getByText('API key', { exact: true }));
 	const input = page.getByRole('textbox', { name: 'Message to assistant' });
 	await input.fill('Check service status');
 	await button(page, 'Send').click();
@@ -295,6 +296,40 @@ test('completes onboarding after provider connection and handles a truncated ass
 	await visible(page.getByText('The connection ended before the provider completed the response.', { exact: true }));
 	assert.equal(requests.find(({ key }) => key === 'PUT /api/settings').body, '{"onboarding":false}');
 	assert.deepEqual(JSON.parse(requests.filter(({ key }) => key === 'POST /api/ai/turn')[1].body), { prompt: 'Show more detail', threadId: 'test-thread' });
+});
+
+test('shows the ChatGPT device code, cancels a login, and completes a second login by polling', async (t) => {
+	const challenge = { verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'ABCD-1234' };
+	let pendingLogin, connected = false, starts = 0, checks = 0;
+	const { page, requests } = await dashboard(t, {
+		'GET /api/sessions': () => json([]),
+		'GET /api/audit': () => json([]),
+		'GET /api/ai/status': () => {
+			if (starts === 2 && pendingLogin && ++checks === 2) {
+				pendingLogin = undefined;
+				connected = true;
+			}
+			return json({ ...disconnected, personalAccountAvailable: true, pendingLogin, connected, accountType: connected ? 'chatgpt' : undefined });
+		},
+		'POST /api/ai/personal/start': () => { starts++; pendingLogin = challenge; return json(challenge); },
+		'POST /api/ai/personal/cancel': () => { pendingLogin = undefined; return empty; }
+	});
+	await page.goto(origin + '/#settings');
+	await button(page, 'Connect').click();
+	await button(page, 'Sign in with ChatGPT').click();
+	await visible(page.getByText(challenge.userCode, { exact: true }));
+	assert.equal(await page.getByRole('link', { name: 'Open ChatGPT' }).getAttribute('href'), challenge.verificationUrl);
+	await visible(page.getByText('Waiting for ChatGPT authorization.', { exact: true }));
+	await button(page, 'Check now').click();
+	await button(page, 'Cancel').click();
+	await button(page, 'Sign in with ChatGPT').click();
+	await visible(page.getByText('ChatGPT', { exact: true }));
+	await visible(page.getByText('A ChatGPT account is connected.', { exact: true }));
+	assert.equal(await page.getByRole('textbox', { name: 'Message to assistant' }).inputValue(), '');
+	assert.deepEqual(
+		requests.filter(({ key }) => key.startsWith('POST /api/ai/personal/')).map(({ csrf }) => csrf),
+		[session.csrf, session.csrf, session.csrf]
+	);
 });
 
 test('keeps an assistant turn active when cancellation fails and aborts after the backend accepts it', async (t) => {
@@ -319,4 +354,58 @@ test('keeps an assistant turn active when cancellation fails and aborts after th
 	} finally {
 		pendingTurn.resolve(problem('Test ended', 499));
 	}
+});
+
+test('configures a managed workload, cancels deployment, and verifies a project domain', async (t) => {
+	const project = { id: 'p2', name: 'Example workload', path: 'workload', runtime: 'node', createdAt: stamp };
+	const config = { runtime: 'node', port: 8080, healthPath: '/' };
+	let finishDeployment, domain;
+	const { page, requests } = await dashboard(t, {
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/capabilities': () => json({ empty: true, import: true, clone: false, deploy: false, workloads: true, domains: true }),
+		'GET /api/projects/p2': () => json(project),
+		'GET /api/projects/p2/configuration': () => json(config),
+		'PUT /api/projects/p2/configuration': ({ body }) => json(JSON.parse(body)),
+		'GET /api/projects/p2/environment': () => json({ names: [] }),
+		'PATCH /api/projects/p2/environment': () => json({ names: ['SAMPLE_KEY'] }),
+		'GET /api/projects/p2/deployment': () => json({ active: 'release-one', previous: '', running: true, verified: true }),
+		'POST /api/projects/p2/deployment': () => new Promise(resolve => { finishDeployment = resolve; }),
+		'POST /api/projects/p2/deployment/cancel': () => {
+			finishDeployment(problem('project operation canceled', 409));
+			return { status: 202 };
+		},
+		'GET /api/projects/p2/deployment/logs': () => json({ logs: 'Sample application ready' }),
+		'GET /api/projects/p2/domain': () => json(domain ?? { proxy: 'caddy', status: 'unconfigured' }),
+		'PUT /api/projects/p2/domain': ({ body }) => {
+			domain = { ...JSON.parse(body), proxy: 'caddy', status: 'pending' };
+			return json(domain);
+		}
+	});
+	await page.goto(origin + '/#projects');
+	await button(page, project.name).click();
+	await button(page, 'Deployment').click();
+	await page.getByLabel('HTTP health path').fill('/ready');
+	assert.equal(await button(page, 'Deploy').isDisabled(), true);
+	await button(page, 'Save configuration').click();
+	await visible(page.getByText('Deployment configuration saved.'));
+	await page.getByLabel('Variable name').fill('SAMPLE_KEY');
+	await page.getByLabel('Value', { exact: true }).fill('private-value');
+	await button(page, 'Save variable').click();
+	await visible(page.getByText('SAMPLE_KEY', { exact: true }));
+	assert.equal(await page.getByLabel('Value', { exact: true }).inputValue(), '');
+	await button(page, 'Deploy').click();
+	await button(page, 'Confirm').click();
+	await button(page, 'Cancel operation').click();
+	await visible(page.getByRole('alert').filter({ hasText: 'project operation canceled' }));
+	await button(page, 'Load logs').click();
+	await visible(page.getByText('Sample application ready'));
+	await button(page, 'Domain').click();
+	await visible(page.getByText('No project domain configured.'));
+	await page.getByLabel('Hostname').fill('app.projects.example.test');
+	await button(page, 'Configure HTTPS').click();
+	await visible(page.getByText('Waiting for a trusted certificate and a healthy route.'));
+	domain.status = 'verified';
+	await button(page, 'Check status').click();
+	assert.equal(await page.getByRole('link', { name: domain.host }).getAttribute('href'), 'https://' + domain.host);
+	assert.equal(requests.find(({ key }) => key === 'POST /api/projects/p2/deployment/cancel').csrf, session.csrf);
 });

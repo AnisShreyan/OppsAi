@@ -218,6 +218,11 @@ tbody tr:hover { background: var(--page); }
 .assistant-icon { width: 29px; height: 29px; }
 .assistant-body { min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 13px; }
 .assistant-body h3 { font-size: 15px; font-weight: 670; }
+.assistant-account { background: var(--accent-soft); color: var(--accent-ink); border-radius: 999px; padding: 2px 8px; font-size: 12px; white-space: nowrap; }
+.assistant-device-login { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.assistant-device-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.assistant-device-code code { font-weight: 650; user-select: all; overflow-wrap: anywhere; }
+.assistant-verification-link { display: inline-flex; justify-self: start; align-items: center; gap: 5px; text-decoration: underline; }
 .assistant-conversation { flex: 1; overflow: auto; }
 .assistant-composer { margin-top: auto; border-top: 1px solid var(--border); display: grid; gap: 7px; padding: 11px; }
 .assistant-composer > .actions { justify-content: flex-end; }

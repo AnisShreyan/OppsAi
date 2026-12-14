@@ -7,21 +7,30 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/AnisShreyan/OppsAi/internal/platform"
 )
 
 const DefaultPath = "/etc/oppsai/config.json"
 
+var recoveryUnit = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,118}\.service$`)
+
 type Config struct {
-	Listen       string `json:"listen"`
-	Origin       string `json:"origin"`
-	Database     string `json:"database"`
-	Workspace    string `json:"workspace"`
-	AgentSocket  string `json:"agentSocket"`
-	CodexBinary  string `json:"codexBinary,omitempty"`
-	StaticListen string `json:"staticListen,omitempty"`
-	StaticOrigin string `json:"staticOrigin,omitempty"`
+	Listen                  string   `json:"listen"`
+	Origin                  string   `json:"origin"`
+	Database                string   `json:"database"`
+	Workspace               string   `json:"workspace"`
+	AgentSocket             string   `json:"agentSocket"`
+	AutoRestartUnits        []string `json:"autoRestartUnits,omitempty"`
+	CodexBinary             string   `json:"codexBinary,omitempty"`
+	StaticListen            string   `json:"staticListen,omitempty"`
+	StaticOrigin            string   `json:"staticOrigin,omitempty"`
+	ProjectListen           string   `json:"projectListen,omitempty"`
+	ProjectDomainSuffix     string   `json:"projectDomainSuffix,omitempty"`
+	ProjectIngressAddresses []string `json:"projectIngressAddresses,omitempty"`
 }
 
 func Load(path string) (Config, error) {
@@ -66,10 +75,42 @@ func (c Config) Validate() error {
 			return fmt.Errorf("static hosting needs a separate loopback listener and a distinct HTTPS hostname")
 		}
 	}
+	if c.ProjectListen != "" || c.ProjectDomainSuffix != "" || len(c.ProjectIngressAddresses) != 0 {
+		host, port, _ := net.SplitHostPort(c.ProjectListen)
+		_, dashboardPort, _ := net.SplitHostPort(c.Listen)
+		_, staticPort, _ := net.SplitHostPort(c.StaticListen)
+		if host != "127.0.0.1" || !loopbackAddress(c.ProjectListen) || port == dashboardPort || port == staticPort ||
+			!platform.ValidDomain(c.ProjectDomainSuffix) || len(c.ProjectIngressAddresses) == 0 || len(c.ProjectIngressAddresses) > 8 {
+			return fmt.Errorf("project domains require a distinct IPv4 loopback listener, hostname suffix and ingress IP addresses")
+		}
+		for _, origin := range []string{c.Origin, c.StaticOrigin} {
+			if parsed, err := url.Parse(origin); err == nil {
+				hostname := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+				if hostname == c.ProjectDomainSuffix || strings.HasSuffix(hostname, "."+c.ProjectDomainSuffix) {
+					return fmt.Errorf("project domains must exclude the dashboard and static listener hostnames")
+				}
+			}
+		}
+		for _, address := range c.ProjectIngressAddresses {
+			if ip := net.ParseIP(address); ip == nil || !ip.IsGlobalUnicast() {
+				return fmt.Errorf("project ingress addresses must be unicast IP literals")
+			}
+		}
+	}
 	for _, path := range []string{c.Database, c.Workspace, c.AgentSocket} {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			return fmt.Errorf("database, workspace and agent socket must be clean absolute paths")
 		}
+	}
+	if len(c.AutoRestartUnits) > 8 {
+		return fmt.Errorf("autoRestartUnits supports at most eight systemd services")
+	}
+	units := make(map[string]bool, len(c.AutoRestartUnits))
+	for _, unit := range c.AutoRestartUnits {
+		if !recoveryUnit.MatchString(unit) || units[unit] || unit == "oppsai.service" || unit == "oppsai-agent.service" {
+			return fmt.Errorf("autoRestartUnits requires unique exact service names and excludes OppsAi itself")
+		}
+		units[unit] = true
 	}
 	if c.CodexBinary != "" && !filepath.IsAbs(c.CodexBinary) {
 		return fmt.Errorf("codexBinary must be an absolute executable path")

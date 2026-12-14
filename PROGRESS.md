@@ -1,5 +1,248 @@
 # Verification and progress
 
+## Main integration · 2026-12-14
+
+- Integrated Track C Linux management, Track D project workloads and domains, Track E diagnostics and recovery, Track F release hardening, and the ChatGPT device-code flow with Track B. The one-off AMD64 verification workflow and its signed binary fixture remain on the acceptance branch.
+- The assistant retains Track E’s read-only permission profile and reports successful inference for both account types. The Linux agent keeps the pinned workspace descriptor for terminal sessions. The workload worker uses the configured path under its own service identity.
+
+| Command | Result |
+| --- | --- |
+| `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build` | Passed. Svelte reported zero errors and warnings. |
+| `npm --prefix web test` | All ten tests passed with local Chrome and loopback access. |
+| `GOCACHE=/private/tmp/oppsai-personal-go-build go test -count=1 -tags frontend ./...`, `go vet -tags frontend ./...`, `go test -race -tags frontend ./internal/ai` | Passed on macOS ARM64. Go tests used loopback access and a writable build cache. |
+| `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags frontend ./...` and the equivalent with `GOARCH=arm64` | Both cross-builds passed. |
+| `bash tests/installer-verification.sh`, `goreleaser check` | Passed signature and archive verification fixtures and release configuration validation. |
+
+The integrated tree still requires native systemd acceptance and credentialed Codex inference. The local checks did not install or start system services.
+
+## Personal ChatGPT Codex sign-in · 2026-12-14
+
+- Added the device-code flow alongside API-key login. ChatGPT credentials persist in the private Codex home for startup restore. Explicit disconnect clears the stored credentials. API keys use the App Server's memory-only store.
+- Added mock App Server and HTTP coverage for completion, advisory turns, decline, cancellation, invalid verification URLs, restore, credential cleanup, and session and CSRF enforcement. Headless Chrome exercised the device-code prompt, polling, cancellation, connection badges, and the existing API-key flow against API fixtures.
+
+| Command | Result |
+| --- | --- |
+| `npm --prefix web ci` | Passed. npm reported an install-script notice for `fsevents`. |
+| `npm --prefix web run check` | Passed with zero errors and warnings. |
+| `npm --prefix web run build` | Passed. SvelteKit wrote the static site to `web/dist`. |
+| `GOCACHE=/private/tmp/oppsai-personal-go-build go test -tags frontend ./...` | Passed on macOS ARM64 with loopback access. The default sandbox denied the listener binds in the monitoring and TLS tests. |
+| `GOCACHE=/private/tmp/oppsai-personal-go-build go vet -tags frontend ./...` | Passed. |
+| `GOCACHE=/private/tmp/oppsai-personal-go-build go test -race -tags frontend ./internal/ai` | Passed. |
+| `npm --prefix web test` | All nine tests passed with local Chrome and loopback access. Chrome exited during startup in the default sandbox. |
+
+Live ChatGPT authorization, restart restore with live credentials, and upstream inference remain unverified. This run used a mock App Server and browser fixtures on macOS ARM64.
+
+## Native AMD64 systemd acceptance · 2026-12-13
+
+**Passed on native AMD64.** GitHub Actions run `49119656162`, job `151097817247`, completed successfully on the disposable `ubuntu-24.04` runner. The logs reported `Linux x86_64`, runner architecture `X64`, and PID 1 `systemd`. The reassembled bundle checksum, fixture signature, and AMD64 archive checksum all passed before installation. [Acceptance run](https://github.com/AnisShreyan/OppsAi/actions/runs/49119656162)
+
+The signed fixture passed install, authentication, live host metrics, process and systemd discovery, workspace operations, PTY resize and cleanup, HTTP monitoring, approval-bound restart verification, static rollback, SQLite backup, reinstall, and data-preserving uninstall. The optional Docker detection test ran in the prior ARM64 acceptance. No blocker remains for the native AMD64 systemd acceptance. The approved public test branch `codex/native-amd64-acceptance` points to `288403dc6eb9a3930d20a310ec0a3cae873334f4`.
+
+| Command | Observed result |
+| --- | --- |
+| `uname -sm` and `LIMA_HOME=/private/tmp/oppsai-lima-v010 limactl list --format '{{.Name}} {{.Arch}} {{.VMType}}'` | The development host reported `Darwin arm64`. All nine local disposable guests reported `aarch64 vz`. The local SSH configuration exposed only Colima. |
+| `GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin refs/heads/main refs/heads/codex/track-c-linux` | A read-only check outside the network sandbox returned `main` at `391f2789a4023557d158cd27dc93e6446f9b4d42`. It returned no remote Track C branch. The checked-in CI builds a new fixture from its checkout and has no manual dispatch trigger. |
+| `cd /private/tmp/oppsai-track-c-verified-amd64 && openssl dgst -sha256 -verify signing.pub -signature checksums.txt.sig checksums.txt && shasum -a 256 -c checksums.txt && file payload/oppsai payload/oppsai-agent` | Signature verification returned `Verified OK`, the AMD64 archive checksum matched, and both binaries were statically linked x86-64 ELF executables. |
+| `tar -tf /private/tmp/oppsai-native-amd64.HGeoJY/acceptance.tar` | The staged bundle contains the original signed archive, checksum, signature and public key, the matching installer, and the current Linux smoke script. Signature and checksum verification also passed against the staged copies. |
+| GitHub repository metadata and the default branch's `.github/workflows/ci.yml` and `.github/workflows/release.yml` | GitHub access returned the public `AnisShreyan/OppsAi` repository with write permission. CI builds its own fixture. The manual release workflow requires a tag and prepares a draft release. Neither workflow accepts the existing signed bundle. |
+| `GIT_TERMINAL_PROMPT=0 git push --dry-run origin HEAD:refs/heads/codex/native-amd64-acceptance` | The local Git CLI had no GitHub credential. Chrome also rejected local file selection with its file-URL access setting off. The authenticated GitHub connector published the bundle parts and the one-off workflow without changing `main`. |
+| `split -b 768000 -a 2 acceptance.tar acceptance-parts/part-` and `cat acceptance-parts/part-* \| shasum -a 256` | Reassembling the 21 parts produced the original bundle digest `0bacad8fe1f3f158ded34ddfa524663abb9fbbc08624a6ae4d002832f16ad6cd`. The remote Git blob SHA for each part matched its local Git blob SHA. |
+
+The one-off workflow uses GitHub-hosted `ubuntu-24.04` and runs:
+
+```bash
+set -euo pipefail
+uname -sm
+uname -m | grep -Fx x86_64
+printf '%s\n' "$RUNNER_ARCH" | grep -Fx X64
+grep -Fx systemd /proc/1/comm
+sudo -n true
+cat acceptance-parts/part-* > acceptance.tar
+printf '%s  %s\n' '0bacad8fe1f3f158ded34ddfa524663abb9fbbc08624a6ae4d002832f16ad6cd' acceptance.tar | sha256sum -c -
+mkdir "$RUNNER_TEMP/oppsai-acceptance"
+tar -xf acceptance.tar -C "$RUNNER_TEMP/oppsai-acceptance"
+cd "$RUNNER_TEMP/oppsai-acceptance"
+(cd fixture && openssl dgst -sha256 -verify signing.pub -signature checksums.txt.sig checksums.txt && sha256sum -c checksums.txt)
+sudo -n env OPPSAI_DISPOSABLE_TEST=1 python3 linux-smoke.py fixture
+```
+
+## Track C Linux management · 2026-12-13
+
+- Kept the authenticated API shapes and the dashboard, management agent, and shell identities. The agent validates exact service actions and resolves terminal starting directories under a pinned workspace before the nonroot shell enters them. Terminal teardown closes the PTY, gives Bash a chance to signal its jobs, and reaps the shell. Filesystem listing and operation-source checks now omit or reject mount crossings, including bind mounts.
+- Added discovery for installed, inactive allowlisted systemd units. Processes and Docker containers are read-only under the approved API. Docker discovery checks the root-owned local socket and uses a bounded list command.
+
+| Command | Observed result |
+| --- | --- |
+| `npm --prefix web ci --offline --cache /private/tmp/oppsai-track-b-npm`, `npm --prefix web run check`, `npm --prefix web run build` | Clean dependency install, zero Svelte diagnostics, and successful embedded frontend build on macOS ARM64. |
+| `npm --prefix web test` | All eight browser and stream tests passed using local Chrome and loopback contract fixtures. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache go test -count=1 -tags frontend ./...`, `GOCACHE=/private/tmp/oppsai-ui-gocache go vet -tags frontend ./...` | Passed on macOS ARM64. The Go test run used loopback listeners outside the default sandbox. |
+| `bash tests/installer-verification.sh`, `bash tests/package-fixture.sh` for Linux ARM64 and AMD64 | Signature and tamper cases passed. Both architectures produced CGO-free dashboard and agent binaries and locally signed test packages. |
+| `sudo env OPPSAI_LINUX_TEST_USERS=1 /tmp/agent.test -test.v`, `sudo env OPPSAI_LINUX_TEST_USERS=1 /tmp/filesystem.test -test.v`, `/tmp/services.test -test.v`, `/tmp/terminal.test -test.v` | Passed on disposable Debian 13 ARM64. Covered wrong Unix UID, typed request rejection, confined nonroot PTY start, resize, disconnect and ordinary background-job cleanup, bind mounts, symlinks, hardlinks, special files, the filtered-openat2 fallback, log redaction, and WebSocket origin rejection. The PTY test helper uses `/var/tmp` because the guest mounts `/run` with `noexec`. |
+| `sudo env OPPSAI_DISPOSABLE_TEST=1 OPPSAI_EXPECT_DOCKER_CONTAINER=oppsai-track-c-smoke python3 linux-smoke.py oppsai-track-c-verified` | The final local package passed on the disposable Debian 13 ARM64 Lima guest. Verified signed install, authenticated host metrics and live overview samples, real process and Docker discovery, all file API actions, PTY resize and disconnect, inactive allowlisted unit discovery with a bare template entry, service logs and actions, approval-bound restart verification, reinstall, and data-preserving uninstall. |
+
+Both final fixture signatures and archive checksums passed OpenSSL and SHA-256 verification. The terminal starting-path check uses Linux `openat2`. The shell retains the dedicated account's OS permissions and can deliberately detach jobs. Docker detection covers the rootful local system socket. Native AMD64 systemd acceptance passed in the GitHub Actions run recorded above.
+
+## Track F draft PR CI · 2026-12-14
+
+- Both native Ubuntu jobs passed frontend, Go, and installer verification checks before the lifecycle smoke test rejected the hosted runner's group-writable `/usr/local/bin`. CI now removes group and other write access from that directory on the disposable runners after building the fixture. The production installer still rejects unsafe permissions. [Failing CI run](https://github.com/AnisShreyan/OppsAi/actions/runs/49217861790) · [Draft PR checks](https://github.com/AnisShreyan/OppsAi/pull/6/checks)
+- The next run passed ARM64. AMD64 passed installation and signed upgrade, then the deliberately failing candidate exhausted systemd's start budget and prevented the restored dashboard from starting. The installer now clears the two units' failed states and start counters after rollback while retaining the database recovery marker. The smoke test uses a fixed start limit to cover recovery after repeated failures. [AMD64 job log](https://github.com/AnisShreyan/OppsAi/actions/runs/49218365918/job/151413985846)
+- **Production signing and native AMD64 acceptance remain pending.** The CI installation smoke test does not cover reboot persistence. The PR remains draft, with no release workflow dispatch or publication.
+
+## Track F production signing settings recheck · 2026-12-14
+
+- After the operator reported saving the settings in `AnisShreyan/OppsAi`, a fresh read-only check of the signed-in repository settings still showed no `release-signing` environment and no tag rulesets. A separate public API request with a fresh query returned zero environments, HTTP 404 for `release-signing`, and an empty ruleset list. [Environments](https://github.com/AnisShreyan/OppsAi/settings/environments) · [Rulesets](https://github.com/AnisShreyan/OppsAi/settings/rules)
+- The Actions settings showed empty environment and repository lists for both secrets and variables. The signing secret entry, public PEM and fingerprint remain unverified on this repository. [Actions secrets](https://github.com/AnisShreyan/OppsAi/settings/secrets/actions) · [Actions variables](https://github.com/AnisShreyan/OppsAi/settings/variables/actions)
+- Screenshot comparison is pending. The operator reported sharing environment and ruleset screenshots, but no images were available in this chat or workspace. A fresh read-only public API request again returned zero environments and zero rulesets for `AnisShreyan/OppsAi`. This confirms the public metadata result, while the screenshots and any private signing settings still need verification. [Environment API](https://api.github.com/repos/AnisShreyan/OppsAi/environments) · [Ruleset API](https://api.github.com/repos/AnisShreyan/OppsAi/rulesets)
+- Production signing remains blocked until the saved protections and entries are visible on this repository. **Native AMD64 acceptance remains pending.** The public releases list was empty. No GitHub settings were changed, no workflow was dispatched, and no release was staged or published.
+
+## Track F production signing configuration check · 2026-12-14
+
+- The operator reported configuring production signing. A read-only check of the signed-in GitHub Settings UI for `AnisShreyan/OppsAi` showed no repository environments and no rulesets. The legacy tag protection page showed that protected tags had been deprecated. [Environments](https://github.com/AnisShreyan/OppsAi/settings/environments) · [Rulesets](https://github.com/AnisShreyan/OppsAi/settings/rules)
+- The signed-in Actions settings showed no environment or repository secrets and no environment or repository variables. The public REST check also returned HTTP 404 for `release-signing`, an empty ruleset list, and HTTP 401 for environment secret and variable metadata. Production key provisioning and its expected fingerprint remain unverified. The local checkout expects `OPPSAI_RELEASE_SIGNING_KEY_PEM`, `OPPSAI_RELEASE_PUBLIC_KEY_PEM`, and `OPPSAI_RELEASE_PUBLIC_KEY_SHA256` under `release-signing`. [Actions secrets](https://github.com/AnisShreyan/OppsAi/settings/secrets/actions) · [Actions variables](https://github.com/AnisShreyan/OppsAi/settings/variables/actions)
+- Production signing remains blocked until the settings are visible on the intended repository. **Native AMD64 acceptance remains pending.** This check made no GitHub changes, dispatched no workflow, and staged or published no release.
+
+## Track F production signing and HTTPS preparation · 2026-12-14
+
+- Prepared the protected workflow, a [release-key fingerprint helper](scripts/release-key-fingerprint.sh), and a [read-only HTTPS preflight](scripts/verify-https-bootstrap.sh). The workflow checks the configured public-key fingerprint before it builds and again before signing. `stage_draft` defaults to `false`. The HTTPS preflight authenticates the standalone bootstrap and manifest before downloading both archives, then checks that each contains the same bootstrap.
+- Selected the existing GitHub Releases HTTPS origin, `https://github.com/AnisShreyan/OppsAi/releases/download`. It uses GitHub's DNS and TLS. The six signed release assets must be available under the same versioned path. No separate domain was configured or assumed. A read-only public API check returned zero listed [environments](https://api.github.com/repos/AnisShreyan/OppsAi/environments), [rulesets](https://api.github.com/repos/AnisShreyan/OppsAi/rulesets) and [releases](https://api.github.com/repos/AnisShreyan/OppsAi/releases). The public results do not establish which private secrets or organization policies exist.
+
+| Local check | Observed result |
+| --- | --- |
+| `goreleaser release --skip=publish,sign,validate,changelog`, `scripts/sign-packages.sh`, `openssl dgst -sha256 -verify` and `scripts/verify-packages.sh` | Built and signed both Linux architectures in `dist/track-f-production-preflight/v0.1.0-alpha`. The bootstrap signature and both archives verified with a disposable key. |
+| Extracted workflow render step and `scripts/release-key-fingerprint.sh` | Accepted the matching fingerprint and rendered the same bootstrap bytes. Rejected missing and mismatched fingerprints. Parsed the workflow to confirm the draft step requires an explicit opt-in. |
+| `scripts/verify-https-bootstrap.sh` against a loopback TLS fixture | Downloaded and verified all six assets with a trusted test certificate. Rejected an untrusted certificate, an HTTPS-to-HTTP redirect, a non-HTTPS or empty base, and changes to the bootstrap, manifest or archive. The altered bootstrap and manifest cases stopped before archive downloads. |
+| Bash syntax checks, `bash tests/installer-verification.sh`, `goreleaser check` and `git diff --check` | Passed. |
+
+**Operator configuration still required**
+
+1. Create the GitHub `release-signing` environment. Set authorized required reviewers, prevent self-review, restrict it to the release-tag pattern `v*`, and protect release tag creation, updates and deletion with a repository ruleset.
+2. Provision the authorized production key in your approved key store. Set environment secret `OPPSAI_RELEASE_SIGNING_KEY_PEM` and environment variables `OPPSAI_RELEASE_PUBLIC_KEY_PEM` and `OPPSAI_RELEASE_PUBLIC_KEY_SHA256`. Use the helper to derive the fingerprint from the public PEM and distribute the trust anchor through a separately trusted channel. No production key or secret was created or changed here.
+3. Run native AMD64 systemd lifecycle and reboot acceptance. **Native AMD64 acceptance remains pending.** With the protected settings and approved tag in place, first run the signing workflow with `stage_draft` unchecked and review its results.
+4. Run the HTTPS preflight from the installation environment against the approved endpoint once the signed assets are available. To rehearse before publication, serve the same versioned asset layout on an approved private HTTPS endpoint and pass its base URL to the preflight. The final public asset path is still unverified.
+
+The [production runbook](docs/tracks/F-release.md#production-signing-setup) contains the exact settings and commands. No hosted workflow was dispatched and no release was staged or published.
+
+## Track F local security review · 2026-12-14
+
+- Reviewed the bootstrap trust chain, installed executable and configuration permissions, systemd service identities, the upgrade recovery gate and draft-release workflow. The installer now rejects unexpected and non-regular archive members and checks root ownership and write permissions of protected paths. The privileged CLI validates the release path and installer before executing it. Both systemd services now require a live installer activation while the recovery marker exists. An ordinary stale permit can no longer authorize startup.
+- The release workflow builds without the private key, then supplies it only to `scripts/sign-packages.sh` in the signing step. The helper validates both archive digests, the rendered bootstrap and the key pair, signs the bootstrap and the checksum manifest separately, and removes its temporary key. The installation instructions require verification with an independently trusted public key before running the bootstrap as root.
+
+| Check | Observed result |
+| --- | --- |
+| `bash tests/installer-verification.sh`, Bash syntax checks, `goreleaser check`, workflow YAML parse and `git diff --check` | Passed. The installer rejected wrong keys, modified or duplicate entries, unexpected archive members and non-regular members. Ambient `TAR_OPTIONS` did not affect the check. |
+| `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build` | Passed on macOS ARM64. Svelte reported zero errors and warnings. npm reported an advisory for the optional `fsevents` install script. |
+| `go test -count=1 -tags frontend ./...`, `go vet -tags frontend ./...` | Passed on macOS ARM64. The uncached tests ran outside the default sandbox for loopback access. |
+| Local `goreleaser release --skip=publish,sign,validate,changelog`, `scripts/sign-packages.sh`, `openssl dgst -sha256 -verify` and `scripts/verify-packages.sh` | Built and verified AMD64 and ARM64 at `dist/track-f-security/v0.1.0-alpha`. A mismatched signing key and an altered standalone bootstrap were rejected. The local signing key was disposable. |
+| Loopback HTTPS release download using a disposable TLS certificate and `install.sh --verify-only` | Verified a signed AMD64 download with a trusted certificate. Rejected both an untrusted certificate and an HTTPS-to-HTTP redirect. |
+| Extracted the draft-staging step from `.github/workflows/release.yml` and ran it against a local Git remote with a stub `gh` command | Accepted unchanged lightweight and annotated tags and passed `--draft` and `install.sh.sig` to the stub. Rejected a moved tag before calling `gh`. |
+| `tests/ssh-release-smoke.sh` with the hardened ARM64 lifecycle fixture | Passed on fresh Ubuntu 24.04 and Debian 13 ARM64 systemd VMs, including real guest reboots and automatic startup. The installer and root CLI rejected a group-writable installed installer. Both units stayed stopped during pending recovery with a stale permit. Signed upgrade, failed-activation recovery, password reset and data-preserving uninstall passed. Both guests were stopped after testing. |
+| Network-disabled Ubuntu ARM64 container with a synthetic activation permit | A live process's file descriptor matched the lock inode. After `SIGKILL` the abandoned symlink no longer matched. |
+
+**Remaining release blockers**
+
+- Native AMD64 lifecycle and reboot acceptance is still pending for this revision. Both architectures build locally. The systemd lifecycle still needs a native AMD64 host.
+- Configure and verify protected release tags and the `release-signing` environment, provision the production signing key, and distribute its trust anchor independently of the bootstrap. Verify the production HTTPS endpoint and exercise the revised draft workflow with those controls in place. The local review used only disposable keys and a loopback HTTPS endpoint.
+- Publication requires explicit approval. No draft or release was staged or published during this review.
+
+The stale-permit regression exercises the startup gate. An abrupt power cut during activation and production signing-key rotation were outside the local tests. The retained SQLite snapshot is service-owned, so disaster recovery from a compromised dashboard requires an independently protected backup.
+
+## Track F private SSH runner preparation · 2026-12-14
+
+- Added `tests/ssh-release-smoke.sh` and documented the private SSH invocation in `docs/tracks/F-release.md`. The driver verifies the base, upgrade and failed-activation archives locally. It streams only the rendered bootstrap, archives and signature files to the disposable guest. It checks the target architecture and systemd PID 1, requests a systemd reboot and requires a new Linux boot ID before continuing the lifecycle tests.
+- The local transfer check staged ten expected files and re-verified all three AMD64 archives through the staged bootstrap. `bash -n tests/ssh-release-smoke.sh`, `bash tests/installer-verification.sh`, `goreleaser check`, and `git diff --check` passed. The driver refused an AMD64 fixture against an ARM64 guest before installation.
+- `bash tests/ssh-release-smoke.sh --disposable lima-oppsai-track-f-ssh-final /private/tmp/oppsai-track-f-fixture arm64` passed on a fresh Ubuntu 24.04 ARM64 Lima guest with Lima's SSH configuration. The guest rebooted from boot ID `ab9fcd9c-9df2-4fe2-acd8-5b8e89550a46` to `114bc53c-7f41-4e0c-a797-22f9714c6728`. The run verified signed installation and reinstall, automatic startup of both services with existing data, signed upgrade, rejected equal and older versions, failed-activation recovery from SQLite, password reset and session revocation, and data-preserving uninstall. An earlier launch was interrupted when the driver file was edited while Bash still had it open. Its staged post-boot checks passed when resumed separately. Both guests were stopped.
+- `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed on macOS ARM64. The Go suite used cached test results and Svelte reported zero diagnostics.
+- Native AMD64 acceptance remains pending. All follow-up verification ran locally. No release was staged or published.
+
+## Track F native AMD64 follow-up · 2026-12-14
+
+- Built the AMD64 lifecycle fixture with `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-f-native-amd64-fixture amd64 --lifecycle`. Both packaged executables are statically linked x86-64 Linux binaries. OpenSSL and `sha256sum -c checksums.txt` verified all three locally signed archives. The SHA-256 digests are `171f79abb34260ed061d1db41398e25ca4cd7fda0da5587a32d7860274b3e501` for the base, `ef3646364650e059552fbbc1c4b65c175f9e01e757b8757d9b0795a4f90e46c2` for the upgrade, and `d5e31b9229665091479ea9e677006798bee5def91c49316e461ac32a80a7646d` for the deliberate activation-failure fixture.
+- Prepared a disposable GitHub-hosted x64 workflow with a digest-pinned Ubuntu 24.04 guest, mandatory KVM acceleration, and a guest boot ID comparison around `systemctl reboot`. Automatic approval review rejected uploading the unpublished Track F implementation and workflow to the public GitHub repository. A read-only `git ls-remote --exit-code origin refs/heads/codex/track-f-native-amd64` returned exit status 2, confirming the acceptance branch was absent. There was no workflow run, staging, or release publication.
+- Native signed install, reboot persistence, upgrade and failed-activation recovery, password reset, and uninstall remain pending. The available local host is macOS ARM64. The follow-up needs an approved private AMD64 systemd runner or host that can reboot.
+
+## Track F release packaging and lifecycle · 2026-12-14
+
+- The curl-compatible bootstrap detects native AMD64 or ARM64, authenticates the release manifest and archive, keeps setup on the controlling TTY, and installs the dashboard and agent under their packaged systemd identities. Installed upgrades check the live dashboard version and agent socket. A durable recovery record points to the checked pre-update database snapshot and gates dashboard startup while recovery is pending.
+- The GitHub Actions matrix builds signed test packages on native Ubuntu AMD64 and ARM64 systemd runners. The manually dispatched release workflow accepts a tag from `main`, requires both jobs, signs with a configured key, verifies both archives against the rendered installer, and stages a draft. This work did not stage or publish a release.
+
+| Check | Observed result |
+| --- | --- |
+| `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build` | Passed on macOS ARM64. Svelte reported zero errors and warnings. npm reported an install-script advisory for the optional macOS package `fsevents`. |
+| `go test -count=1 -tags frontend ./...`, `go vet -tags frontend ./...` | Passed. The uncached tests ran outside the default sandbox to allow loopback listeners. |
+| `bash tests/installer-verification.sh`, `goreleaser check` | Passed. Rejected missing or incorrect trust roots, a missing platform entry, altered manifest and archive, and duplicated digest and archive members. |
+| `goreleaser release --skip=publish,validate,changelog` with a local `v0.1.0-alpha` tag override and output path `dist/track-f/v0.1.0-alpha` | Built both architecture archives, including four stripped, statically linked Linux binaries. OpenSSL verified the detached signature, `sha256sum -c checksums.txt` matched both archives, and `scripts/verify-packages.sh` verified each archive and its embedded bootstrap against the standalone installer. The local build used a one-use RSA key and no Git tag or publishing token. |
+| `bash tests/package-fixture.sh /private/tmp/oppsai-track-f-fixture arm64 --lifecycle`, `python3 -u linux-smoke.py oppsai-track-f-fixture --phase before-reboot` and `--phase after-reboot` | Passed in fresh Ubuntu 24.04 and Debian 13 ARM64 systemd guests. Verified piped installation, hidden setup, repeat installation, a changed boot ID and automatic startup of both services, successful signed upgrade, rejection of equal and older tags, deliberately failed signed activation with dashboard startup gated, checked SQLite snapshot recovery, password reset with old password and session rejection, and data-preserving uninstall. |
+| `bash tests/lima-release-smoke.sh dist/track-f/v0.1.0-alpha /private/tmp/oppsai-track-e-lima.yaml` | Passed from provisioning through shutdown on a fresh Ubuntu 24.04 ARM64 systemd guest. The exact GoReleaser archive passed piped installation, boot persistence, password recovery and uninstall. Signed upgrades used the separate same-key lifecycle fixture above. The harness log is at `/private/tmp/oppsai-track-f-goreleaser-smoke.log`. |
+| `docker run --rm --network none --pull never --platform linux/amd64 … ubuntu:24.04` | Extracted the exact GoReleaser AMD64 archive. The emulated `x86_64` container ran `oppsai version` and `oppsai-agent --help`. The ARM64 Docker host cannot supply native AMD64 systemd boot acceptance. |
+
+The AMD64 archive SHA-256 is `b8ef85f4023b63525decfcf067863427423fc29f64c39ab22c91fb7a081990d3`. The ARM64 archive SHA-256 is `e1de00a001f79c7c840b4cf3d2e5bb948b6f3623db471cdefde51af1fe0103c1`. The directory also holds `install.sh`, `checksums.txt`, `checksums.txt.sig`, and `signing.pub`. An initial post-boot invocation found that both guests clear `/tmp` at boot. The corrected Lima driver stages the fixture and test script under `/var/tmp`.
+
+Open release gates are native AMD64 lifecycle and boot acceptance on this revision, protected production signing and bootstrap distribution, security review, and explicit publication approval. The disposable key authenticates local artifacts only. Public HTTPS release downloads and an abrupt power cut during a running update were outside the completed tests.
+
+## Track E live-auth follow-up · 2026-12-14
+
+- Provisioned a separate disposable Ubuntu ARM64 systemd VM using the signed Track E fixture, Codex 0.172.0, bubblewrap and the Ubuntu bubblewrap AppArmor profile. Verified the fixture's OpenSSL signature and SHA-256 checksum, and confirmed that the signed dashboard was healthy.
+- Ran separate interactive guest checks using `/usr/local/lib/oppsai-live-auth.py device` as the nonroot dashboard identity and `/usr/local/lib/oppsai-live-auth.py platform` against the signed dashboard's authenticated loopback API. The device test obtained a new OpenAI challenge. The Platform test reached its hidden key prompt. The first pair of prompts timed out awaiting user input, so neither run completed a live inference turn. Both checks publish credential-free completion status. A subsequent Platform retry passed local key validation, connected through the installed dashboard, and attempted a live turn. OpenAI returned HTTP 401, and the dashboard audit recorded a failed turn and successful disconnect. The separate ChatGPT test was still awaiting the App Server's device authorization completion and had no streamed turn.
+
+## Track E diagnostics and recovery · 2026-12-14
+
+- Implemented optional Codex App Server access on branch `codex/track-e-diagnostics`, with isolated ephemeral profiles and conversations, bounded stdio JSON-RPC, a named read-only permission profile, streamed turns, cancellation, local credential status and a separate inference-verification flag. The model receives aggregate metrics and bounded single-unit diagnostic state. Management operations stay on the protected agent socket.
+- Extended the independent incident monitor to preserve active incidents through missing and transitional observations. Codex can return a structured recommendation for an exact allowlisted failed unit. A restart requires explicit approval from the issuing dashboard session and is rechecked by the agent immediately before dispatch. Optional `autoRestartUnits` uses the same agent and verification path, defaults to empty and persists one automatic attempt per incident with a 15-minute per-unit cooldown.
+- Generated the protocol schema with `codex app-server generate-json-schema --experimental --out /private/tmp/oppsai-track-e-schema`. Codex CLI 0.172.0 rejected the documented legacy `readOnly.access` payload at runtime. The integration now passes a named `permissions` profile for the thread and turn. The Linux host needs the official executable, bubblewrap and a compatible user namespace policy.
+- Ran an isolated stdio authentication probe on Ubuntu 24.04 ARM64 using `python3 -u /tmp/oppsai-e-auth-probe.py`. Device login returned a real OpenAI verification challenge and accepted cancellation. An independent process loaded the deliberately invalid test API key, reported account type `apiKey`, and received OpenAI HTTP 401 on its first turn. No eligible user completed interactive ChatGPT consent and no authorized Platform API key was available. Successful upstream inference remains pending for both paths.
+
+| Command | Result |
+| --- | --- |
+| `npm --prefix web ci --offline --cache /private/tmp/oppsai-track-b-npm`, `npm --prefix web run check`, `npm --prefix web run build` | Clean install and production build passed. Svelte reported zero errors or warnings. The npm package cache was used offline. |
+| `npm --prefix web test` | Nine tests passed using Chrome and loopback HTTP fixtures. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache go test -tags frontend ./...` and `GOCACHE=/private/tmp/oppsai-ui-gocache go vet -tags frontend ./...` | Passed on macOS ARM64. The default sandbox does not permit the test suites to bind the required loopback sockets. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache go test -race -tags frontend ./internal/ai ./internal/monitoring ./internal/operations ./internal/recovery` | All applicable race suites passed. The AI package is exercised by the disposable Linux acceptance harness. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOCACHE=/private/tmp/oppsai-ui-gocache go build -tags frontend ./cmd/oppsai ./cmd/oppsai-agent` | Linux AMD64 cross-build passed. |
+
+| `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-e-arm64-profile arm64` | Built and locally signed the ARM64 package. Both OpenSSL manifest verification and `sha256sum -c checksums.txt` passed in the guest. Archive SHA-256 was `f0f7e87d1b2382d4c019267cc848fdc981a9c47f95c0c1e4d7f9bec7c3d838ee`. |
+| `sudo env OPPSAI_DISPOSABLE_TEST=1 python3 -u track-e-smoke.py oppsai-track-e-arm64-profile /tmp/oppsai-e-codex` | Passed with the signed package on a fresh disposable Ubuntu 24.04 ARM64 systemd VM. The real App Server reached OpenAI and the dashboard disconnected after HTTP 401 from the dummy key. A deterministic App Server fixture verified streaming, chat reuse, typed metrics, shell approval denial, cancellation, subsequent turns and structured diagnosis. Actual systemd failures verified manual and automatic recovery, approval replay rejection, a failed restart reported as `restart_unconfirmed`, deduplication and no repeated automatic attempt after a dashboard restart. Data-preserving uninstall passed. |
+
+Ubuntu 24.04 required `bubblewrap` 0.9.0 and the distribution's `bwrap-userns-restrict` AppArmor profile. The acceptance VM used `apt-get install bubblewrap apparmor-profiles apparmor-utils`, installed the extra profile into `/etc/apparmor.d` and loaded it with `apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict`. The packaged systemd service ran without a hardening override. Earlier attempts identified a fixture listener startup race, the rejected legacy sandbox payload and the bubblewrap prerequisite. The successful run used the fixture's bounded listener retry and the named permission profile. Lima confirmed that all Track E test guests were stopped after acceptance. [Linux App Server prerequisites](https://learn.chatgpt.com/docs/sandboxing#prerequisites)
+
+
+
+## Track D native Linux AMD64 acceptance · 2026-12-14
+
+- Built the Track D fixture with `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-d-native-amd64-fixture amd64`. OpenSSL verified the manifest signature, `sha256sum -c checksums.txt` verified the archive, and `file` identified both binaries as statically linked x86-64 Linux executables. Archive SHA-256 is `265d462ec17d1d5e1aa39243fa43b30733a68d54f005b4f7aac6975938880ff3`.
+- Ran the same signed-archive harness, `tests/linux-smoke.py` and `tests/track-d-smoke.py`, on the disposable GitHub-hosted Ubuntu 24.04 runner. The job verified `Linux x86_64`, `RUNNER_ARCH=X64` and systemd as PID 1. The signed installer accepted the original archive, rejected a changed manifest and archive, and installed the matching binaries and service units. [Passing workflow run](https://github.com/AnisShreyan/OppsAi/actions/runs/49147996456)
+- All five sample runtimes passed with systemd 255, rootless Podman 4.9.3 and Caddy 2.6.2. Verified Git cloning, deployment configuration and environment variables, logs, actual Dockerfile build cancellation, failed-health preservation, rollback, lifecycle, trusted HTTPS, unrelated Caddy route preservation, backup, reinstall, and data-preserving uninstall.
+- Initial runs uncovered hosted-runner environment leakage into the rootless Podman account. The passing run used socket activation and the deployment account's own home, storage configuration and runtime directory. It used the same signed archive and the shipped OppsAi units with the Track D drop-in. The HTTPS check used a trusted local Caddy CA.
+- The cleanup job deleted `codex/track-d-native-amd64-acceptance` using a lease on the tested commit. An independent GitHub ref lookup subsequently returned HTTP 404. [Cleanup job](https://github.com/AnisShreyan/OppsAi/actions/runs/49147996456/job/151189828807)
+
+## Track D signed-package acceptance · 2026-12-13
+
+| Check | Result |
+| --- | --- |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-d-signed-fixed-fixture arm64` | Built the embedded dashboard and agent as Linux ARM64 binaries and signed the local fixture with a disposable key. Both `openssl dgst -sha256 -verify signing.pub -signature checksums.txt.sig checksums.txt` and `sha256sum -c checksums.txt` passed. Archive SHA-256 was `57fff6d2cef594b3d49f51bb1f1708d40c5ac6cc9f346c7e4896d09ade4ce51a`. |
+| `bash tests/installer-verification.sh` and the package's `install.sh --verify-only v0.1.0-alpha linux_arm64` | The fixture passed verification. Changes to the manifest and archive were rejected in the guest. The running binaries and installed units matched the signed archive, and migration `004_project_deployment.sql` applied. |
+| `OPPSAI_DISPOSABLE_TEST=1 OPPSAI_TEST_GIT_REPOSITORY=https://github.com/octocat/Hello-World.git python3 /tmp/oppsai-track-d-signed-fixed/signed-track-d.py` | The local harness ran `tests/linux-smoke.py` and `tests/track-d-smoke.py` against a clean OppsAi install on a disposable Debian 13 ARM64 Lima VM, using the packaged systemd units, Podman 5.4.2, and Caddy 2.6.2. All five sample runtimes passed. The run verified Git cloning, configuration and environment editing, logs, actual build cancellation, failed-health preservation, rollback, lifecycle, and data-preserving uninstall. |
+| Caddy HTTPS | Workload and static routes passed trusted TLS, hostname and ingress checks, route conflict and removal checks, and a check that the unrelated Caddy route still served its original response. The VM used guest hostname mappings and a trusted local Caddy CA. |
+| Public ACME | Skipped. The repository and task environment supplied no authorized staging hostname or publicly reachable staging ingress. Both GitHub metadata queries returned empty lists. [Environments](https://api.github.com/repos/AnisShreyan/OppsAi/environments) · [Deployments](https://api.github.com/repos/AnisShreyan/OppsAi/deployments) |
+
+The first signed run reproduced a Podman build failure when the supervising process and OCI payload shared one cgroup. The corrected agent puts them in sibling subgroups of the delegated systemd service. The rebuilt and re-signed package completed the full rerun, including cancellation of an in-flight Dockerfile build. The disposable VM was confirmed stopped after acceptance. Go tests, vet, and the Linux AMD64 cross-build passed after the fix. This acceptance used a local signing key and ARM64. Official signing and public ACME issuance and renewal remain release gates.
+
+## Track D projects and deployment · 2026-12-13
+
+- Implemented authenticated project configuration, write-only environment values, deployment operations, bounded build and runtime logs, cancellation, and verified rollback. Existing discovery, empty creation, public HTTPS clone, manual import, static snapshots, and manual HTTP monitoring remain available.
+- The typed Linux agent runs Node.js, Go, Python and Dockerfile releases through a dedicated rootless Podman account. A healthy candidate becomes active only after its loopback HTTP check passes. Managed Caddy domains use a reserved route list, conditional updates, DNS ingress validation, and trusted HTTPS route verification.
+- Track branch is `codex/track-d-projects`. Integrate migration `004_project_deployment.sql` and deploy the matching dashboard and agent binaries together. Optional capabilities require the systemd drop-in, rootless socket, Caddy server and gateway settings in the [Track D integration guide](docs/tracks/D-projects.md).
+
+| Command | Result |
+| --- | --- |
+| `npm --prefix web ci --offline --cache /private/tmp/oppsai-track-b-npm`, `npm --prefix web run check`, `npm --prefix web run build` | Clean frontend install, zero check diagnostics, and successful embedded static build. |
+| `npm --prefix web test` | Nine tests passed with Chrome and the production assets, including workload configuration, environment editing, cancellation, and domain status. |
+| `GOCACHE=/private/tmp/oppsai-ui-gocache go test -tags frontend ./...` and `go vet -tags frontend ./...` | Passed on macOS ARM64. The tests use loopback listeners. |
+| `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags frontend ./cmd/oppsai ./cmd/oppsai-agent` | Passed. Native AMD64 acceptance is recorded above. |
+| Cross-compiled `go test -tags frontend -c` binaries for `./internal/agent`, `./internal/deployment` and `./internal/projects`, executed under Debian 13 ARM64 | All three suites passed in the disposable systemd VM. |
+| `OPPSAI_DISPOSABLE_TEST=1 OPPSAI_TEST_GIT_REPOSITORY=https://github.com/octocat/Hello-World.git python3 tests/track-d-smoke.py smoke-admin /srv/oppsai/track-d apps.oppsai.test /usr/local/share/ca-certificates/oppsai-track-d-test.crt` | Passed in disposable Debian 13 ARM64 with Podman 5.4.2 and Caddy 2.6.2. Verified five real HTTP sample applications, Git import and path conflicts, configuration validation, environment application, logs, termination of an in-flight Dockerfile build and cancellation before health activation, failed health preservation, rollback, start, stop and restart, working static and workload HTTPS routes, DNS and hostname rejection, route conflicts and removal, and the unrelated Caddy route still serving the same response. |
+
+The TLS run used a temporary trusted local Caddy CA and guest host mappings. Live public DNS, ACME issuance and renewal, and production load remain unverified. DNS changes, other proxy engines, Compose deployments and workload data persistence are outside the implemented adapter scope.
+
 ## Track B dashboard · 2026-12-13
 
 - Completed the SvelteKit dashboard pass for sign-in, onboarding, overview, projects, terminal, files and editing, services, incidents, the AI assistant, and settings. The frontend uses the existing authenticated routes and capability flags, keeps unavailable actions disabled, and only reports mutations and recovery from backend responses.
@@ -13,7 +256,7 @@
 | `GOCACHE=/private/tmp/oppsai-ui-gocache go test -tags frontend ./...` and `GOCACHE=/private/tmp/oppsai-ui-gocache go vet -tags frontend ./...` | Passed on macOS ARM64. Chrome startup and the Go HTTP/TLS listeners required running outside the default sandbox. |
 | `GOCACHE=/private/tmp/oppsai-ui-gocache node /private/tmp/oppsai-track-b-live.mjs` | Chrome used the actual Go binary built with `-tags frontend` and a disposable SQLite database and workspace. Verified CLI setup, sign-in, Secure HttpOnly SameSite=Strict cookie across reload, persisted onboarding, real overview WebSocket, project registration, settings persistence, and sign-out. |
 
-Lead integration requirements are a same-origin HTTPS dashboard with WebSocket forwarding and unbuffered NDJSON, the protected Linux agent socket and workspace, and a configured Codex App Server with an authorized API key for credentialed AI testing. Static publication needs the separate configured HTTPS origin and listener. Live verification of Linux PTY, filesystem, systemd, static publication, and credentialed Codex inference is pending for this frontend revision. The browser test coverage for those features uses fixtures. Setup and password recovery use the existing CLI. Personal account sign-in is disabled for the alpha.
+Lead integration requirements are a same-origin HTTPS dashboard with WebSocket forwarding and unbuffered NDJSON, the protected Linux agent socket and workspace, and a configured Codex App Server with an authorized API key for credentialed AI testing. Static publication needs the separate configured HTTPS origin and listener. Live verification of Linux PTY, filesystem, systemd, static publication, and credentialed Codex inference is pending for this frontend revision. The browser test coverage for those features uses fixtures. Setup and password recovery use the existing CLI. Personal account sign-in had not been implemented for that frontend revision.
 
 Track B work is on `feature/ui` and uses the existing API contracts. The lead can document fields and events already emitted by the backend, including service `manageable`, filesystem `uid` and `gid`, assistant `thread`, `delta`, `tool`, `done` and `error` events, and the terminal close reason.
 
@@ -34,7 +277,7 @@ Track B work is on `feature/ui` and uses the existing API contracts. The lead ca
 
 - Created the Go and Svelte monorepo, embedded SQL migrations and production frontend, protected SQLite authentication and administrator settings, audit logs, and the split dashboard/management-agent architecture.
 - Implemented Linux PTY sessions, workspace file operations, systemd controls, project discovery/import, host monitoring, persistent incidents, and audited approval-required restart recovery.
-- Implemented the Codex App Server key connection, streaming advisory turns and bounded typed resource diagnostics. Personal-account sign-in is disabled pending live eligibility verification.
+- Implemented the Codex App Server API-key and ChatGPT device-code connections, streaming advisory turns, and bounded typed resource diagnostics. Live personal-account verification is pending.
 - Added an installer with offline signature checking, systemd service units, a setup and maintenance CLI, release CI, and documentation.
 
 ## Verified
@@ -62,12 +305,11 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 ## Pending features and release gates
 
 - No open defect is known in the completed ARM64 lifecycle checks.
-- Native AMD64 systemd acceptance, credentialed Codex inference, authorized personal-account verification, official signing, and public bootstrap hosting remain unverified or unconfigured.
-- Automated deployment for Node.js, Go, Python and Docker, dashboard-managed DNS and certificates, SMTP, project environment editing, broader filesystem ownership operations, and restricted auto-healing remain pending.
+- Credentialed Codex inference, authorized personal-account verification, official signing, and public bootstrap hosting remain unverified or unconfigured.
+- Public DNS and ACME acceptance for the optional Caddy integration, SMTP, and broader filesystem ownership operations remain pending.
 
 ## Exact next steps
 
-1. Run the CI acceptance workflow on a native Linux AMD64 systemd host with the signed AMD64 archive.
-2. Provision a trusted Codex App Server executable and an API key on a disposable host. Verify one streamed turn, diagnostic tool use, cancellation and expired credential handling. Validate remote ChatGPT eligibility independently before enabling personal account sign-in.
-3. Implement and verify isolated build and run adapters for nonstatic workloads, managed DNS and ACME workflows, and the remaining settings listed in the readiness report before enabling them.
-4. Configure the official signing key and bootstrap host after release gates pass. Local packages are under `dist/v0.1.0-alpha`.
+1. Run the Track E smoke test with `--live-key` for successful streamed inference using an authorized Platform project key. With an authorized ChatGPT Plus or Pro account, verify device-code authorization, a streamed turn, service restart and restore, and explicit disconnect.
+2. Run the Track D acceptance suite against an authorized staging ingress with public DNS and ACME.
+3. Configure the official signing key and bootstrap host after release gates pass. Local packages are under `dist/v0.1.0-alpha`.

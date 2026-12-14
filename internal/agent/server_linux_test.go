@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,6 +23,7 @@ func TestTypedAgentRequestValidation(t *testing.T) {
 	for _, request := range []request{
 		{Op: "shell", Action: "id"}, {Op: "logs", Unit: "--all"}, {Op: "change", Unit: "ssh.service;whoami", Action: "restart"},
 		{Op: "change", Unit: "valid.service", Action: "restart", Path: "."},
+		{Op: "change", Unit: "valid.service", Action: "edit"},
 		{Op: "terminal", Path: "/etc"}, {Op: "terminal", Path: "project/../outside"},
 	} {
 		if validRequest(request) {
@@ -69,12 +72,23 @@ func TestLinuxPeerAndPTY(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper := filepath.Join(root, "test-bin")
+	execDir, err := os.MkdirTemp("/var/tmp", "oppsai-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(execDir)
+	if err := os.Chmod(execDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(execDir, "test-bin")
 	if err := os.WriteFile(helper, executable, 0755); err != nil {
 		t.Fatal(err)
 	}
 	project := filepath.Join(root, "example")
 	if err := os.Mkdir(project, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "escape")); err != nil {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(root, "agent.sock")
@@ -121,8 +135,30 @@ func TestLinuxPeerAndPTY(t *testing.T) {
 	child.Env = []string{"PATH=/usr/bin:/bin", "OPPSAI_TEST_SOCKET=" + socket,
 		"OPPSAI_TEST_EXPECT=" + fmt.Sprintf("UID=%d CWD=%s SIZE=30 100", terminal.uid, project)}
 	child.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: dashboard.uid, Gid: dashboard.gid}}
-	if output, err := child.CombinedOutput(); err != nil {
+	output, err := child.CombinedOutput()
+	if err != nil {
 		t.Fatalf("dashboard client failed: %v\n%s", err, output)
+	}
+	match := regexp.MustCompile(`PTY_PIDS=(\d+) (\d+)`).FindStringSubmatch(string(output))
+	if match == nil {
+		t.Fatalf("missing shell and background job PIDs: %s", output)
+	}
+	for _, value := range match[1:] {
+		pid, err := strconv.Atoi(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+			if errors.Is(err, os.ErrNotExist) || (err == nil && strings.Contains(string(stat), ") Z ")) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("terminal process %d survived disconnect: %v", pid, err)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
 	}
 	cancel()
 	if err := <-serverResult; err != nil {
@@ -137,7 +173,17 @@ func TestLinuxDashboardHelper(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	conn, err := NewClient(socket).Terminal(ctx, "example")
+	client := NewClient(socket)
+	for _, path := range []string{"escape", "missing"} {
+		conn, err := client.Terminal(ctx, path)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if !errors.Is(err, ErrForbidden) {
+			t.Fatalf("terminal accepted %q: %v", path, err)
+		}
+	}
+	conn, err := client.Terminal(ctx, "example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,18 +194,20 @@ func TestLinuxDashboardHelper(t *testing.T) {
 	if err := WriteFrame(conn, FrameResize, size); err != nil {
 		t.Fatal(err)
 	}
-	command := "printf 'UID=%s CWD=%s SIZE=%s\\n' \"$(id -u)\" \"$PWD\" \"$(stty size)\"\n"
+	command := "sleep 60 & printf 'UID=%s CWD=%s SIZE=%s\\nPIDS=%s %s\\n' \"$(id -u)\" \"$PWD\" \"$(stty size)\" \"$$\" \"$!\"\n"
 	if err := WriteFrame(conn, FrameInput, []byte(command)); err != nil {
 		t.Fatal(err)
 	}
 	var output strings.Builder
+	pids := regexp.MustCompile(`PIDS=(\d+ \d+)\r?\n`)
 	for output.Len() < 32768 {
 		kind, body, err := ReadFrame(conn)
 		if err != nil || kind != FrameOutput {
 			t.Fatalf("PTY output %q, error %v", output.String(), err)
 		}
 		_, _ = output.Write(body)
-		if strings.Contains(output.String(), os.Getenv("OPPSAI_TEST_EXPECT")) {
+		if match := pids.FindStringSubmatch(output.String()); match != nil && strings.Contains(output.String(), os.Getenv("OPPSAI_TEST_EXPECT")) {
+			fmt.Printf("PTY_PIDS=%s\n", match[1])
 			return
 		}
 	}

@@ -8,11 +8,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 )
 
 var errProvider = errors.New("Codex App Server disconnected or rejected the request")
+
+const diagnosticPermissions = "oppsai_diagnostics"
 
 type message struct {
 	ID     json.RawMessage `json:"id"`
@@ -25,18 +28,40 @@ type message struct {
 type process struct {
 	cmd       *exec.Cmd
 	in        io.WriteCloser
+	out       io.ReadCloser
 	enc       *json.Encoder
 	inbox     chan message
 	done      chan struct{}
 	closed    chan struct{}
 	closeOnce sync.Once
+	writeMu   sync.Mutex
 	nextID    int
 }
 
-func launch(binary, dir string) (*process, error) {
+func launch(binary, dir, authDir, store string) (*process, error) {
+	if store != "file" && store != "ephemeral" {
+		return nil, errProvider
+	}
+	var removeProfile func()
+	if authDir == "" {
+		home, err := os.MkdirTemp(filepath.Dir(dir), "codex-profile-")
+		if err != nil {
+			return nil, err
+		}
+		authDir = home
+		removeProfile = func() { _ = os.RemoveAll(home) }
+	}
+	started := false
+	defer func() {
+		if !started && removeProfile != nil {
+			removeProfile()
+		}
+	}()
 	cmd := exec.Command(binary, "app-server", "--listen", "stdio://", "--strict-config",
-		"-c", `cli_auth_credentials_store="ephemeral"`,
-		"-c", `sandbox_mode="read-only"`,
+		"-c", `cli_auth_credentials_store="`+store+`"`,
+		"-c", `default_permissions="`+diagnosticPermissions+`"`,
+		"-c", `permissions.`+diagnosticPermissions+`.filesystem={":workspace_roots"={"."="read"}}`,
+		"-c", `permissions.`+diagnosticPermissions+`.network.enabled=false`,
 		"-c", `approval_policy="never"`,
 		"-c", `web_search="disabled"`,
 		"-c", `mcp_servers={}`,
@@ -44,10 +69,21 @@ func launch(binary, dir string) (*process, error) {
 		"-c", `features.unified_exec=false`,
 		"-c", `features.plugins=false`,
 		"-c", `features.apps=false`,
+		"-c", `features.code_mode=false`,
+		"-c", `features.code_mode_host=false`,
+		"-c", `features.multi_agent=false`,
+		"-c", `features.multi_agent_v2=false`,
+		"-c", `features.computer_use=false`,
+		"-c", `features.image_generation=false`,
+		"-c", `features.shell_snapshot=false`,
+		"-c", `features.skip_host_skill_discovery=true`,
 		"-c", `features.skill_mcp_dependency_install=false`,
 	)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "RUST_LOG=off"}
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "RUST_LOG=off"}
+	if authDir != "" {
+		cmd.Env = append(cmd.Env, "HOME="+authDir, "CODEX_HOME="+authDir)
+	}
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 3 * time.Second
 	input, err := cmd.StdinPipe()
@@ -64,9 +100,13 @@ func launch(binary, dir string) (*process, error) {
 		output.Close()
 		return nil, err
 	}
-	p := &process{cmd: cmd, in: input, enc: json.NewEncoder(input), inbox: make(chan message, 64), done: make(chan struct{}), closed: make(chan struct{})}
+	started = true
+	p := &process{cmd: cmd, in: input, out: output, enc: json.NewEncoder(input), inbox: make(chan message, 64), done: make(chan struct{}), closed: make(chan struct{})}
 	go func() {
 		defer close(p.done)
+		if removeProfile != nil {
+			defer removeProfile()
+		}
 		defer close(p.inbox)
 		scanner := bufio.NewScanner(output)
 		scanner.Buffer(make([]byte, 16<<10), 2<<20)
@@ -80,9 +120,23 @@ func launch(binary, dir string) (*process, error) {
 			case <-p.closed:
 				_ = p.cmd.Wait()
 				return
+			default:
+				// Stop on sustained backpressure while the client is idle or stalled.
+				timer := time.NewTimer(15 * time.Second)
+				select {
+				case p.inbox <- m:
+					timer.Stop()
+					continue
+				case <-p.closed:
+				case <-timer.C:
+				}
+				timer.Stop()
+				p.stop()
+				_ = p.cmd.Wait()
+				return
 			}
 		}
-		_ = p.cmd.Process.Kill()
+		p.stop()
 		_ = p.cmd.Wait()
 	}()
 	return p, nil
@@ -93,12 +147,25 @@ func (p *process) stop() {
 		close(p.closed)
 		_ = p.cmd.Process.Kill()
 		_ = p.in.Close()
+		_ = p.out.Close()
 	})
 }
 
+func (p *process) stopAndWait() {
+	p.stop()
+	<-p.done
+}
+
 func (p *process) send(ctx context.Context, value any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	finished := make(chan error, 1)
-	go func() { finished <- p.enc.Encode(value) }()
+	go func() {
+		p.writeMu.Lock()
+		defer p.writeMu.Unlock()
+		finished <- p.enc.Encode(value)
+	}()
 	select {
 	case <-ctx.Done():
 		p.stop()
@@ -160,6 +227,8 @@ func (p *process) deny(ctx context.Context, m message) error {
 		response["result"] = map[string]string{"decision": "decline"}
 	case "item/permissions/requestApproval":
 		response["result"] = map[string]any{"permissions": map[string]any{}, "scope": "turn"}
+	case "mcpServer/elicitation/request":
+		response["result"] = map[string]any{"action": "decline", "content": nil}
 	default:
 		response["error"] = map[string]any{"code": -32601, "message": "Client request is not supported"}
 	}
@@ -182,7 +251,7 @@ func initialize(ctx context.Context, p *process) error {
 	return p.send(ctx, map[string]string{"method": "initialized"})
 }
 
-func safeWorkDir(path string) error {
+func ensurePrivateDir(path string) error {
 	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -190,8 +259,15 @@ func safeWorkDir(path string) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode().Perm() != 0700 {
-		return errors.New("Codex working directory must have mode 0700")
+	if !info.IsDir() || info.Mode() != os.ModeDir|0700 {
+		return errors.New("Codex directory must be a non-symlink directory with mode 0700")
+	}
+	return nil
+}
+
+func safeWorkDir(path string) error {
+	if err := ensurePrivateDir(path); err != nil {
+		return err
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
@@ -201,4 +277,25 @@ func safeWorkDir(path string) error {
 		return errors.New("Codex working directory must be empty")
 	}
 	return nil
+}
+
+func clearAuthDir(path string) error {
+	if path == "" {
+		return nil
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err := ensurePrivateDir(path); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	var cleanupErr error
+	for _, entry := range entries {
+		cleanupErr = errors.Join(cleanupErr, os.RemoveAll(filepath.Join(path, entry.Name())))
+	}
+	return cleanupErr
 }

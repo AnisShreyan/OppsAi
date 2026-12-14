@@ -18,6 +18,7 @@ import (
 
 	"github.com/AnisShreyan/OppsAi/internal/api"
 	"github.com/AnisShreyan/OppsAi/internal/audit"
+	"github.com/AnisShreyan/OppsAi/internal/platform"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -27,18 +28,19 @@ var (
 	domainLabel      = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 	releasePattern   = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 	errUnavailable   = errors.New("static deployments require a distinct configured HTTPS hostname on Linux")
-	errNotStatic     = errors.New("only registered static projects can be deployed")
 	errInvalidSource = errors.New("static project needs an index.html and a bounded tree of ordinary files without links")
 	errBusy          = errors.New("another deployment or rollback is in progress")
 	errNoRollback    = errors.New("no previous release is available")
 )
 
 type Handler struct {
-	DB        *sql.DB
-	Workspace string
-	StateDir  string
-	Origin    string
-	Audit     audit.Store
+	DB         *sql.DB
+	Workspace  string
+	StateDir   string
+	Origin     string
+	Audit      audit.Store
+	Workloads  platform.WorkloadManager
+	operations *operations
 }
 
 type state struct {
@@ -107,34 +109,29 @@ func (h Handler) Validate(dashboardOrigin string) error {
 }
 
 func (h Handler) Routes(router chi.Router) {
+	h.operations = &operations{}
 	router.Get("/projects/{id}/deployment", h.get)
 	router.Post("/projects/{id}/deployment", h.change)
-}
-
-func (h Handler) registeredProject(r *http.Request) (string, string, error) {
-	id := chi.URLParam(r, "id")
-	if !projectIDPattern.MatchString(id) {
-		return "", "", sql.ErrNoRows
-	}
-	var folder, projectRuntime string
-	err := h.DB.QueryRowContext(r.Context(), "SELECT path,runtime FROM projects WHERE id=?", id).Scan(&folder, &projectRuntime)
-	if err != nil {
-		return "", "", err
-	}
-	if projectRuntime != "static" || !projectPath.MatchString(folder) {
-		return "", "", errNotStatic
-	}
-	return id, folder, nil
+	router.Post("/projects/{id}/deployment/cancel", h.cancelOperation)
+	router.Get("/projects/{id}/deployment/logs", h.workloadLogs)
+	router.Get("/projects/{id}/configuration", h.configuration)
+	router.Put("/projects/{id}/configuration", h.configuration)
+	router.Get("/projects/{id}/environment", h.environment)
+	router.Patch("/projects/{id}/environment", h.environment)
 }
 
 func (h Handler) get(w http.ResponseWriter, r *http.Request) {
-	if _, err := staticOriginURL(h.Origin); err != nil {
-		deploymentError(w, errUnavailable)
-		return
-	}
-	id, _, err := h.registeredProject(r)
+	id, _, runtime, err := h.lookupProject(r)
 	if err != nil {
 		deploymentError(w, err)
+		return
+	}
+	if runtime != "static" {
+		h.workload(w, r, id, "", runtime, "status")
+		return
+	}
+	if _, err := staticOriginURL(h.Origin); err != nil {
+		deploymentError(w, errUnavailable)
 		return
 	}
 	current, err := loadState(h.projectDirectory(id))
@@ -146,35 +143,50 @@ func (h Handler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) change(w http.ResponseWriter, r *http.Request) {
-	if _, err := staticOriginURL(h.Origin); err != nil {
-		deploymentError(w, errUnavailable)
-		return
-	}
-	id, folder, err := h.registeredProject(r)
+	id, folder, runtime, err := h.lookupProject(r)
 	if err != nil {
 		deploymentError(w, err)
 		return
 	}
-
 	var input struct{ Action string }
 	if !api.Decode(w, r, &input) {
 		return
 	}
-	if input.Action != "deploy" && input.Action != "rollback" {
-		api.Error(w, http.StatusBadRequest, "expected deploy or rollback action")
+	switch input.Action {
+	case "deploy", "rollback":
+	case "start", "stop", "restart":
+		if runtime == "static" {
+			api.Error(w, http.StatusBadRequest, "static snapshots support deploy and rollback")
+			return
+		}
+	default:
+		api.Error(w, http.StatusBadRequest, "expected deploy, rollback, start, stop or restart")
 		return
 	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	if runtime != "static" {
+		h.workload(w, r, id, folder, runtime, input.Action)
+		return
+	}
+	if _, err := staticOriginURL(h.Origin); err != nil {
+		deploymentError(w, errUnavailable)
+		return
+	}
+	operation, finish, ok := h.operations.begin(r.Context(), id)
+	if !ok {
+		deploymentError(w, errBusy)
+		return
+	}
+	defer finish()
+	ctx, cancel := context.WithTimeout(operation, 30*time.Second)
 	defer cancel()
 	updated, err := h.operate(ctx, id, folder, input.Action)
 	outcome := "success"
-	if err != nil {
+	if errors.Is(err, context.Canceled) {
+		outcome = "canceled"
+	} else if err != nil {
 		outcome = "failed"
 	}
-	if h.Audit.DB != nil {
-		h.Audit.Record(r, "deployment."+input.Action, id, outcome)
-	}
+	h.record(r, "deployment."+input.Action, id, outcome)
 	if err != nil {
 		deploymentError(w, err)
 		return
@@ -200,8 +212,10 @@ func deploymentError(w http.ResponseWriter, err error) {
 		api.Error(w, http.StatusNotFound, "project not found")
 	case errors.Is(err, errUnavailable):
 		api.Error(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, errNotStatic), errors.Is(err, errNoRollback), errors.Is(err, errBusy):
+	case errors.Is(err, errNoRollback), errors.Is(err, errBusy):
 		api.Error(w, http.StatusConflict, err.Error())
+	case errors.Is(err, context.Canceled):
+		api.Error(w, http.StatusConflict, "project operation canceled")
 	case errors.Is(err, errInvalidSource), errors.Is(err, context.DeadlineExceeded):
 		api.Error(w, http.StatusUnprocessableEntity, "could not build the static release within its file or time limits")
 	default:

@@ -4,7 +4,7 @@
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 
-	let { incident, onclose, onverified }: { incident: Incident; onclose: () => void; onverified: () => void } = $props();
+	let { incident, aiConnected, onclose, onverified }: { incident: Incident; aiConnected: boolean; onclose: () => void; onverified: () => void } = $props();
 
 	type Plan = {
 		id: string;
@@ -20,6 +20,7 @@
 	type Failure = { message: string; status?: string; observed?: string };
 	let plan = $state<Plan>();
 	let verified = $state<Verified>();
+	let diagnosis = $state('');
 	let failure = $state<Failure>();
 	let loading = $state(true);
 	let approving = $state(false);
@@ -44,19 +45,29 @@
 		};
 	}
 
-	async function review() {
+	async function review(withDiagnosis = false) {
 		loading = true;
 		failure = undefined;
 		plan = undefined;
+		diagnosis = '';
 		expired = false;
 		try {
-			const received = await api<Plan>(endpoint(), 'POST', {});
+			const received = await api<Omit<Plan, 'action'> & { action: 'restart' | 'observe'; diagnosis?: string }>(
+				endpoint(), 'POST', withDiagnosis ? { diagnose: true } : {}
+			);
+			if (withDiagnosis && received.action === 'observe' && received.incidentId === incident.id &&
+				received.service === incident.service && received.observedStatus === 'failed' &&
+				!received.id && typeof received.diagnosis === 'string' && received.diagnosis) {
+				diagnosis = received.diagnosis;
+				return;
+			}
 			if (!received.id || received.incidentId !== incident.id || received.service !== incident.service ||
 				received.action !== 'restart' || received.observedStatus !== 'failed' ||
 				!Number.isFinite(Date.parse(received.expiresAt))) {
 				throw new Error('The server returned an invalid restart plan.');
 			}
-			plan = received;
+			plan = { ...received, action: 'restart' };
+			diagnosis = received.diagnosis ?? '';
 			expired = Date.parse(received.expiresAt) <= Date.now();
 		} catch (cause) {
 			failure = showFailure(cause);
@@ -108,16 +119,25 @@
 			<strong>Evidence</strong>
 			<pre class="logs">{evidence}</pre>
 		{/if}
+		{#if diagnosis}<p class="support-note"><strong>AI diagnosis</strong> {diagnosis}</p>{/if}
 		{#if plan.risk}<p class="support-note"><strong>Risk</strong> {plan.risk.slice(0, 800)}</p>{/if}
 		{#if expired}<p class="inline-error" role="alert">This restart plan has expired.</p>{/if}
 		{#if approving}<p class="muted" role="status">Restarting and verifying the service…</p>{/if}
 		<div class="actions">
 			<Button class="push" onclick={onclose} disabled={approving}>Cancel</Button>
 			{#if expired && !approving}
-				<Button onclick={review}>Review a new plan</Button>
+				<Button onclick={() => review()}>Review a new plan</Button>
 			{:else}
+				{#if aiConnected && !diagnosis}<Button onclick={() => review(true)} disabled={approving}>Diagnose with AI</Button>{/if}
 				<Button variant="danger" onclick={approve} disabled={approving}>Approve restart</Button>
 			{/if}
+		</div>
+	{:else if diagnosis}
+		<p class="support-note"><strong>AI diagnosis</strong> {diagnosis}</p>
+		<p>Recommended action is to observe the service.</p>
+		<div class="actions">
+			<Button class="push" onclick={onclose}>Close</Button>
+			<Button onclick={() => review()}>Review manual restart</Button>
 		</div>
 	{:else if failure}
 		<p class="inline-error" role="alert">{failure.message}</p>
@@ -127,6 +147,9 @@
 				{#if failure.observed}<div><dt>Observed service status</dt><dd>{failure.observed}</dd></div>{/if}
 			</dl>
 		{/if}
-		<div class="actions"><Button class="push" onclick={onclose}>Close</Button></div>
+		<div class="actions">
+			<Button class="push" onclick={onclose}>Close</Button>
+			<Button onclick={() => review()}>Review manual restart</Button>
+		</div>
 	{/if}
 </Dialog>

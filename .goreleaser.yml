@@ -47,8 +47,6 @@ signs:
 release:
   draft: true
   prerelease: true
-  extra_files:
-    - glob: build/release/install.sh
 
 changelog:
   use: git

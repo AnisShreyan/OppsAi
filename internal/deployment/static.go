@@ -23,90 +23,93 @@ func (h Handler) Static(dashboardOrigin string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-
 		relative := strings.TrimPrefix(r.URL.Path, "/p/")
 		id, name, hasSlash := strings.Cut(relative, "/")
 		if !projectIDPattern.MatchString(id) {
 			http.NotFound(w, r)
 			return
 		}
-		current, err := loadState(h.projectDirectory(id))
-		if err != nil || current.Active == "" {
-			http.NotFound(w, r)
-			return
-		}
-		if !hasSlash {
-			redirectDirectory(w, r)
-			return
-		}
-		if strings.HasPrefix(name, "/") || strings.Contains(name, "//") {
-			http.NotFound(w, r)
-			return
-		}
-		name = strings.TrimSuffix(name, "/")
-		if name != "" {
-			for _, part := range strings.Split(name, "/") {
-				if !allowedName(part) {
-					http.NotFound(w, r)
-					return
-				}
-			}
-		}
+		h.serveStatic(w, r, id, name, hasSlash)
+	})
+}
 
-		release, err := os.OpenRoot(filepath.Join(h.projectDirectory(id), "releases", current.Active))
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer release.Close()
-		if name == "" {
-			name = "."
-		}
-		info, err := release.Lstat(name)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		if info.IsDir() {
-			if !strings.HasSuffix(r.URL.Path, "/") {
-				redirectDirectory(w, r)
-				return
-			}
-			name = path.Join(name, "index.html")
-			info, err = release.Lstat(name)
-			if err != nil {
+func (h Handler) serveStatic(w http.ResponseWriter, r *http.Request, id, name string, hasSlash bool) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	current, err := loadState(h.projectDirectory(id))
+	if err != nil || current.Active == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if !hasSlash {
+		redirectDirectory(w, r)
+		return
+	}
+	if strings.HasPrefix(name, "/") || strings.Contains(name, "//") {
+		http.NotFound(w, r)
+		return
+	}
+	name = strings.TrimSuffix(name, "/")
+	if name != "" {
+		for _, part := range strings.Split(name, "/") {
+			if !allowedName(part) {
 				http.NotFound(w, r)
 				return
 			}
 		}
-		if !info.Mode().IsRegular() || (strings.HasSuffix(r.URL.Path, "/") && path.Base(name) != "index.html") {
-			http.NotFound(w, r)
+	}
+
+	release, err := os.OpenRoot(filepath.Join(h.projectDirectory(id), "releases", current.Active))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer release.Close()
+	if name == "" {
+		name = "."
+	}
+	info, err := release.Lstat(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if info.IsDir() {
+		if !strings.HasSuffix(r.URL.Path, "/") {
+			redirectDirectory(w, r)
 			return
 		}
-		file, err := release.Open(name)
+		name = path.Join(name, "index.html")
+		info, err = release.Lstat(name)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		defer file.Close()
+	}
+	if !info.Mode().IsRegular() || (strings.HasSuffix(r.URL.Path, "/") && path.Base(name) != "index.html") {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := release.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
 
-		headers := w.Header()
-		headers.Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
-		headers.Set("Referrer-Policy", "no-referrer")
-		headers.Set("X-Content-Type-Options", "nosniff")
-		headers.Set("Cache-Control", "no-store")
-		contentType := mime.TypeByExtension(filepath.Ext(name))
-		if contentType == "" {
-			contentType = "application/octet-stream"
-		}
-		headers.Set("Content-Type", contentType)
-		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
-	})
+	headers := w.Header()
+	headers.Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+	headers.Set("Referrer-Policy", "no-referrer")
+	headers.Set("X-Content-Type-Options", "nosniff")
+	headers.Set("Cache-Control", "no-store")
+	contentType := mime.TypeByExtension(filepath.Ext(name))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	headers.Set("Content-Type", contentType)
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }
 
 func encodedSeparator(raw string) bool {

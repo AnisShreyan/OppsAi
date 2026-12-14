@@ -8,6 +8,8 @@
 	import Files from './files.svelte';
 	import Terminal from './terminal.svelte';
 	import Deployment from './project-deployment.svelte';
+	import Workload from './project-workload.svelte';
+	import Domain from './project-domain.svelte';
 	import Health from './project-health.svelte';
 
 	let { onassist, ondirty, onleave }: {
@@ -38,13 +40,16 @@
 	let path = $state('');
 	const directoryPattern = /^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,63}$/.source;
 	let repository = $state('');
-	type Capabilities = Record<Method | 'deploy' | 'domains', boolean>;
+	type Capabilities = Record<Method | 'deploy' | 'domains', boolean> & { workloads?: boolean };
 	let capabilities = $state<Capabilities>();
 	let capabilityError = $state('');
 	let checkingCapabilities = $state(true);
 	const creationAvailable = $derived(methods.some(({ id }) => capabilities?.[id]));
 	const deploymentAvailable = $derived(capabilities?.deploy === true && project?.runtime === 'static');
-	const views = $derived(deploymentAvailable ? ['overview', 'files', 'terminal', 'health', 'deployment'] : ['overview', 'files', 'terminal', 'health']);
+	const workloadAvailable = $derived(capabilities?.workloads === true && project?.runtime !== 'static');
+	const domainsAvailable = $derived(capabilities?.domains === true && (deploymentAvailable || workloadAvailable));
+	const views = $derived(['overview', 'files', 'terminal', 'health',
+		...(deploymentAvailable || workloadAvailable ? ['deployment'] : []), ...(domainsAvailable ? ['domain'] : [])]);
 
 	async function load() {
 		loading = true;
@@ -154,8 +159,7 @@
 				<div><dt>Workspace path</dt><dd class="mono">{project.path}</dd></div>
 				<div><dt>Registered</dt><dd>{formatDate(project.createdAt)}</dd></div>
 			</dl>
-			{#if !deploymentAvailable}<p class="support-note">Snapshot deployment is available only for static projects on configured hosts.</p>{/if}
-			<p class="support-note">Environment variables, custom domains and SSL controls are unavailable in this build.</p>
+			{#if !deploymentAvailable && !workloadAvailable}<p class="support-note">Deployment is unavailable for this project on this host.</p>{/if}
 		{:else if detail === 'files'}
 			<Files initialPath={project.path} {onassist} {ondirty} />
 		{:else if detail === 'terminal'}
@@ -164,6 +168,10 @@
 			{#key project.id}<Health projectId={project.id} />{/key}
 		{:else if detail === 'deployment' && deploymentAvailable}
 			<Deployment projectId={project.id} />
+		{:else if detail === 'deployment' && workloadAvailable}
+			{#key project.id}<Workload projectId={project.id} />{/key}
+		{:else if detail === 'domain' && domainsAvailable}
+			{#key project.id}<Domain projectId={project.id} />{/key}
 		{/if}
 	</section>
 {:else}

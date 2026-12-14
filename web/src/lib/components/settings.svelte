@@ -209,15 +209,20 @@
 	</section>
 	<section class="panel info-panel" aria-labelledby="ai-settings">
 		<h2 id="ai-settings"><Sparkles size={17} /> AI connection</h2>
-		{#if checkingAI || aiError}
+		{#if (!ai && checkingAI) || aiError}
 			<State loading={checkingAI} error={aiError} retry={refreshauth} />
+		{:else if ai?.connected}
+			<p>{ai.accountType === 'chatgpt' ? 'A ChatGPT account is connected.' : 'An OpenAI API key is connected.'}</p>
+		{:else if ai?.pendingLogin}
+			<p>Waiting for ChatGPT authorization.</p>
 		{:else}
-			<p>{ai?.connected ? 'An OpenAI API key is connected.' : ai?.available ? 'Connect an OpenAI API key to enable AI.' : ai?.reason || 'Codex App Server is unavailable.'}</p>
+			<p>{ai?.personalAccountAvailable ? 'Sign in with ChatGPT or connect an OpenAI API key.' : ai?.available ? 'Connect an OpenAI API key to enable AI.' : ai?.reason || 'Codex App Server is unavailable.'}</p>
 		{/if}
+		{#if ai?.loginError}<p class="inline-error" role="alert">{ai.loginError}</p>{/if}
 		{#if disconnectError}<p class="inline-error" role="alert">{disconnectError}</p>{/if}
 		<div class="actions">
 			{#if ai?.connected}<Button onclick={disconnect} disabled={!!busy || checkingAI}>Disconnect</Button>
-			{:else if ai?.available}<Button onclick={onassist} disabled={checkingAI}>Connect</Button>
+			{:else if ai?.available}<Button onclick={() => onassist()} disabled={checkingAI && !ai.pendingLogin}>{ai.pendingLogin ? 'Continue sign-in' : 'Connect'}</Button>
 			{:else if !aiError}<Button onclick={refreshauth} disabled={checkingAI}>Check connection</Button>{/if}
 		</div>
 	</section>

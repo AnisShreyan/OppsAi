@@ -3,11 +3,11 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
+unset TAR_OPTIONS
 
 default_version=v0.1.0-alpha
 release_base=${OPPSAI_RELEASE_BASE:-https://github.com/AnisShreyan/OppsAi/releases/download}
 local_release_dir=${OPPSAI_RELEASE_DIR:-}
-health_url=${OPPSAI_HEALTH_URL:-http://127.0.0.1:8088/healthz}
 lib_dir=/usr/local/lib/oppsai
 config_dir=/etc/oppsai
 unit_dir=/etc/systemd/system
@@ -17,9 +17,15 @@ shell_home=/var/lib/oppsai-shell
 project_parent=/srv/oppsai
 project_dir=$project_parent/projects
 cli_path=/usr/local/bin/oppsai
+lock_dir=/run/oppsai-installer
+update_pending=$lib_dir/.update-pending
+update_permit=/run/oppsai-update-activation
 work_dir=
 release_stage=
 link_stage=
+release_stage_record=
+activation_allowed=
+release_members=(oppsai oppsai-agent oppsai.service oppsai-agent.service config.json install.sh)
 
 fail() {
   printf 'OppsAi installer: %s\n' "$*" >&2
@@ -27,11 +33,15 @@ fail() {
 }
 
 cleanup() {
+  if [[ -n $activation_allowed ]]; then rm -f -- "$update_permit"; fi
   if [[ -n $work_dir ]]; then rm -rf -- "$work_dir"; fi
   if [[ -n $release_stage ]]; then rm -rf -- "$release_stage"; fi
   if [[ -n $link_stage ]]; then rm -rf -- "$link_stage"; fi
+  if [[ -n $release_stage_record ]]; then rm -f -- "$release_stage_record"; fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 version_valid() {
   [[ $1 =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(alpha|beta|rc)(\.(0|[1-9][0-9]{0,8}))?)?$ ]]
@@ -67,6 +77,14 @@ require_root_directory() {
   fi
 }
 
+require_root_file() {
+  local path=$1 mode
+  [[ -f $path && ! -L $path && $(stat -c %u -- "$path") == 0 ]] ||
+    fail "Expected a root-owned regular file at $path."
+  mode=$(stat -c %a -- "$path")
+  (( (8#$mode & 8#022) == 0 )) || fail "Unsafe write permissions on $path."
+}
+
 assigned_link() {
   local path=$1 target=$2
   if [[ -e $path || -L $path ]]; then
@@ -77,11 +95,9 @@ assigned_link() {
 
 install_check() {
   [[ $EUID == 0 ]] || fail 'Run this installer from a root SSH shell or through sudo.'
-  require_tools awk bash cat chmod curl df dpkg flock getent grep id install ln mkdir mktemp mv openssl readlink rm runuser sha256sum stat systemctl tar useradd groupadd
+  require_tools awk bash cat chmod curl df dpkg flock getent grep id install ln mkdir mktemp mv openssl readlink rm runuser sha256sum stat sync systemctl tar useradd groupadd
   [[ -d /run/systemd/system ]] || fail 'The installer requires systemd as the running service manager.'
   if [[ $mode == uninstall ]]; then return; fi
-  [[ $health_url =~ ^http://127\.0\.0\.1:[0-9]{1,5}/healthz$ ]] ||
-    fail 'OPPSAI_HEALTH_URL must use the IPv4 loopback health endpoint.'
   local path space
   for path in /usr/local/lib /var/lib; do
     space=$(df -Pk -- "$path" | awk 'NR == 2 {print $4}')
@@ -97,7 +113,7 @@ fetch() {
     return
   fi
   [[ $release_base == https://* ]] || fail 'Release URLs must use HTTPS.'
-  (ulimit -f "$max_blocks"; curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+  (ulimit -f "$max_blocks"; curl --disable --proto '=https' --proto-redir '=https' --tlsv1.2 \
     --connect-timeout 10 --max-time 180 --retry 2 --fail --silent --show-error --location \
     --output "$work_dir/$name" -- "${release_base%/}/$version/$name")
 }
@@ -138,11 +154,18 @@ KEY
 }
 
 unpack_release() {
-  local members member
-  members=$(tar -tzf "$work_dir/$archive") || fail 'Could not read the verified archive.'
-  for member in oppsai oppsai-agent oppsai.service oppsai-agent.service config.json install.sh; do
-    [[ $(grep -Fxc -- "$member" <<< "$members") == 1 ]] ||
+  local member members=$work_dir/archive-members types=$work_dir/archive-types
+  (ulimit -f 64; tar -tzf "$work_dir/$archive" > "$members") || fail 'Could not read the verified archive.'
+  for member in "${release_members[@]}"; do
+    [[ $(grep -Fxc -- "$member" "$members") == 1 ]] ||
       fail "Expected exactly one $member in the verified archive."
+  done
+  [[ $(awk 'END {print NR}' "$members") == "${#release_members[@]}" ]] ||
+    fail 'Unexpected member in the verified archive.'
+  (ulimit -f 64; tar -tvzf "$work_dir/$archive" > "$types") || fail 'Could not read the verified archive types.'
+  [[ $(grep -c '^-' "$types") == "${#release_members[@]}" ]] ||
+    fail 'The verified archive must contain only regular files.'
+  for member in "${release_members[@]}"; do
     # Stream each known member to our own file. Tar never creates archive paths or links.
     (ulimit -f 262144; tar -xOzf "$work_dir/$archive" -- "$member" > "$work_dir/$member") ||
       fail "Could not read $member from the verified archive."
@@ -151,9 +174,11 @@ unpack_release() {
 }
 
 existing_release() {
+  local member
   require_root_directory "$lib_dir"
   if [[ ! -e $lib_dir ]]; then return; fi
-  [[ -f $lib_dir/.managed && ! -L $lib_dir/.managed && $(cat -- "$lib_dir/.managed") == oppsai-managed-v1 ]] ||
+  require_root_file "$lib_dir/.managed"
+  [[ $(cat -- "$lib_dir/.managed") == oppsai-managed-v1 ]] ||
     fail "Existing $lib_dir does not belong to OppsAi."
   require_root_directory "$lib_dir/releases"
   if [[ -L $lib_dir/current ]]; then
@@ -163,6 +188,9 @@ existing_release() {
     [[ $target == "releases/$current_version" ]] && version_valid "$current_version" ||
       fail 'Existing release pointer is invalid.'
     require_root_directory "$lib_dir/$target"
+    for member in "${release_members[@]}"; do
+      require_root_file "$lib_dir/$target/$member"
+    done
     [[ -x $lib_dir/current/oppsai ]] || fail 'Existing release pointer is broken.'
   elif [[ -e $lib_dir/current ]]; then
     fail 'Existing release pointer must be a symbolic link.'
@@ -228,16 +256,14 @@ install_structure() {
   provision_accounts
 
   if [[ -e $config_dir/config.json || -L $config_dir/config.json ]]; then
-    [[ -f $config_dir/config.json && ! -L $config_dir/config.json ]] ||
-      fail 'The OppsAi config must be a regular file.'
+    require_root_file "$config_dir/config.json"
   else
     local default_config=$work_dir/config.json
     if [[ -n $current_version ]]; then default_config=$lib_dir/current/config.json; fi
     install -o root -g oppsai -m 0640 -- "$default_config" "$config_dir/config.json"
   fi
   if [[ -e $config_dir/managed-units || -L $config_dir/managed-units ]]; then
-    [[ -f $config_dir/managed-units && ! -L $config_dir/managed-units ]] ||
-      fail 'The OppsAi unit allowlist must be a regular file.'
+    require_root_file "$config_dir/managed-units"
   else
     printf '%s\n' '# Exact systemd unit names, one per line. Empty by default.' > "$config_dir/managed-units"
     chmod 0644 -- "$config_dir/managed-units"
@@ -253,9 +279,9 @@ install_release_files() {
     require_root_directory "$lib_dir/releases/$version"
     [[ ! -L $lib_dir/releases/$version ]] || fail 'Invalid staged release directory.'
     local file
-    for file in oppsai oppsai-agent install.sh oppsai.service oppsai-agent.service config.json; do
-      [[ ! -L $lib_dir/releases/$version/$file ]] &&
-        cmp -s -- "$release_stage/$file" "$lib_dir/releases/$version/$file" ||
+    for file in "${release_members[@]}"; do
+      require_root_file "$lib_dir/releases/$version/$file"
+      cmp -s -- "$release_stage/$file" "$lib_dir/releases/$version/$file" ||
         fail "The existing $version release differs from its signed archive."
     done
   else
@@ -285,16 +311,13 @@ systemd_links() {
 }
 
 healthy() {
-  local expected=$1 attempt response found_version
+  local expected=$1 attempt report
   for attempt in {1..20}; do
-    if response=$(curl --proto '=http' --noproxy '*' --fail --silent --connect-timeout 1 --max-time 2 -- "$health_url"); then
-      found_version=$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' <<< "$response")
-      if [[ $found_version == "$expected" || $found_version == "${expected#v}" ]] &&
-        grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' <<< "$response" &&
-        systemctl is-active --quiet oppsai.service &&
-        systemctl is-active --quiet oppsai-agent.service; then
-        return
-      fi
+    if systemctl is-active --quiet oppsai.service &&
+      systemctl is-active --quiet oppsai-agent.service &&
+      report=$(runuser -u oppsai -- "$lib_dir/current/oppsai" doctor --config "$config_dir/config.json" 2>/dev/null) &&
+      [[ $report == "Dashboard healthy ($expected) at "* || $report == "Dashboard healthy (${expected#v}) at "* ]]; then
+      return
     fi
     sleep 1
   done
@@ -327,8 +350,8 @@ usage() {
 Usage: install.sh [--version TAG | --update TAG | --verify-only TAG PLATFORM | --uninstall --yes]
 
 PLATFORM is linux_amd64 or linux_arm64. Verification alone does not install files.
-The default release is v0.1.0-alpha.
 USAGE
+  printf 'The default release is %s.\n' "$default_version"
 }
 
 main() {
@@ -337,8 +360,7 @@ main() {
   case ${1:-} in
     '') [[ $# == 0 ]] || fail 'Unexpected arguments.' ;;
     -h|--help) usage; return ;;
-    --version|--update) [[ $# == 2 ]] || fail 'Provide a single version tag.'; version=$2
-      if [[ $1 == --update ]]; then mode=update; fi ;;
+    --version|--update) [[ $# == 2 ]] || fail 'Provide a single version tag.'; version=$2; mode=${1#--} ;;
     --uninstall) [[ $# == 2 && $2 == --yes ]] || fail 'Confirm uninstall with --uninstall --yes.'; mode=uninstall ;;
     --verify-only) [[ $# == 3 ]] || fail 'Provide a version tag and platform.'; mode=verify; version=$2; platform=$3 ;;
     *) usage >&2; exit 2 ;;
@@ -358,15 +380,24 @@ main() {
   export PATH
   detect_platform
   install_check
-  require_tools cmp rmdir sed sleep
-  local lock_dir=/run/oppsai-installer
+  require_tools cmp rmdir sleep
+  local directory
+  for directory in /usr/local "${lib_dir%/*}" "${cli_path%/*}" "${config_dir%/*}" \
+    "${unit_dir%/*}" "$unit_dir" "${state_dir%/*}" "${project_parent%/*}" "${lock_dir%/*}"; do
+    require_root_directory "$directory"
+  done
   require_root_directory "$lock_dir"
-  if [[ ! -d $lock_dir ]]; then mkdir -m 0700 -- "$lock_dir"; fi
+  mkdir -p -m 0700 -- "$lock_dir"
   [[ $(stat -c %a -- "$lock_dir") == 700 ]] || fail 'Unsafe permissions on installer lock directory.'
   exec 9> "$lock_dir/lock"
   flock -n 9 || fail 'Another OppsAi installer is running.'
+  rm -f -- "$update_permit"
   existing_release
   check_managed_paths
+  if [[ -e $update_pending ]]; then
+    cat -- "$update_pending" >&2
+    fail "An update requires database recovery. See the recovery instructions before removing $update_pending."
+  fi
   if [[ $mode == uninstall ]]; then
     uninstall_release
     return
@@ -379,6 +410,9 @@ main() {
     dpkg --compare-versions "${candidate/-/$prerelease_marker}" gt "${previous/-/$prerelease_marker}" ||
       fail "Choose a version newer than $current_version."
   elif [[ -n $current_version ]]; then
+    if [[ $mode == version && $version != "$current_version" ]]; then
+      fail "OppsAi $current_version is installed. Use --update to change versions."
+    fi
     version=$current_version
   fi
   if [[ $version != "$current_version" ]]; then
@@ -400,6 +434,13 @@ main() {
         fail 'Database backup failed. The update did not start.'
       fi
       printf 'Database backup saved at %s/oppsai.db.\n' "$backup_dir"
+      release_stage_record=$(mktemp "$lib_dir/.update-record.XXXXXXXX")
+      printf 'Previous version: %s\nPre-update snapshot: %s/oppsai.db\n' "$current_version" "$backup_dir" > "$release_stage_record"
+      mv -T -- "$release_stage_record" "$update_pending"
+      release_stage_record=
+      sync -f -- "$update_pending"
+      activation_allowed=yes
+      ln -s -- "/proc/$$/fd/9" "$update_permit"
     fi
     switch_release "$version"
   fi
@@ -412,16 +453,22 @@ main() {
         fail "Updated services failed their health check and could not be stopped. The backup is $backup_dir/oppsai.db."
       switch_release "$current_version"
       systemctl daemon-reload
+      # The failed candidate may have exhausted the start budget for these unit names.
+      systemctl reset-failed oppsai.service oppsai-agent.service || true
       fail "Updated services failed their health check. The previous executables are in place and OppsAi is stopped. Review the logs and restore the pre-update database from $backup_dir/oppsai.db before restarting."
     fi
     fail 'The dashboard or agent failed its health check. Inspect journalctl -u oppsai -u oppsai-agent.'
   fi
 
-  local port=${health_url#http://127.0.0.1:}
-  port=${port%/healthz}
+  if [[ $mode == update ]]; then
+    rm -- "$update_pending"
+    sync -f -- "$lib_dir"
+  fi
   printf '\nOppsAi %s is running on the VPS loopback interface.\n' "$version"
-  printf 'From your computer, run: ssh -N -L %s:127.0.0.1:%s SSH_USER@VPS_HOST\n' "$port" "$port"
-  printf 'Then open http://127.0.0.1:%s in your browser.\n' "$port"
+  if [[ $mode != update ]]; then
+    printf 'For the default listener, run: ssh -N -L 8088:127.0.0.1:8088 SSH_USER@VPS_HOST\n'
+    printf 'Then open http://127.0.0.1:8088 in your browser.\n'
+  fi
 }
 
 main "$@"

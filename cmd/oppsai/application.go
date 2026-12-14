@@ -36,16 +36,20 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		return err == nil
 	}, auditStore.Record)
 	stateDir := filepath.Dir(cfg.Database)
-	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, Audit: auditStore}
+	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, Audit: auditStore, Workloads: client}
 	deployEnabled := cfg.StaticOrigin != ""
 	if deployEnabled {
 		if err := deploymentHandler.Validate(cfg.Origin); err != nil {
 			return nil, nil, err
 		}
 	}
-	projectHandler := projects.Handler{DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled}
+	domainHandler := deployment.DomainHandler{Deployment: deploymentHandler, Manager: client,
+		Suffix: cfg.ProjectDomainSuffix, Ingress: cfg.ProjectIngressAddresses,
+		ExcludedListeners: []string{cfg.Listen, cfg.StaticListen, cfg.ProjectListen},
+	}
+	projectHandler := projects.Handler{DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled, WorkloadsAvailable: deploymentHandler.WorkloadAvailable, DomainsAvailable: domainHandler.Available}
 	incidentStore := incidents.Store{DB: db}
-	healthChecks := monitoring.NewHTTPChecks(db, auditStore, cfg.Listen, cfg.StaticListen)
+	healthChecks := monitoring.NewHTTPChecks(db, auditStore, cfg.Listen, cfg.StaticListen, cfg.ProjectListen)
 	recoveryHandler := recovery.New(client, incidentStore.Fingerprint, func(r *http.Request) (string, error) {
 		session, err := authService.Lookup(r)
 		return session.ID, err
@@ -66,11 +70,19 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 			return result, nil
 		},
 	}
-	provider := &ai.Codex{Binary: cfg.CodexBinary, Directory: filepath.Join(filepath.Dir(cfg.Database), "codex-work"), Tools: mcp.Summary{Snapshot: monitor.Snapshot}}
+	provider := &ai.Codex{
+		Binary: ai.ResolveBinary(cfg.CodexBinary), Directory: filepath.Join(stateDir, "codex-work"),
+		AuthDir: filepath.Join(stateDir, "codex-home"), Tools: mcp.Summary{Snapshot: monitor.Snapshot},
+	}
+	recoveryHandler.SetDiagnosis(provider.Structured)
 	assistant := ai.Handler{Provider: provider, Audit: auditStore}
 	ctx, stop := context.WithCancel(context.Background())
 	var background sync.WaitGroup
+	background.Go(func() { provider.Restore(ctx) })
 	background.Go(func() { monitor.Run(ctx) })
+	if len(cfg.AutoRestartUnits) > 0 {
+		background.Go(func() { recoveryHandler.RunAuto(ctx, db, cfg.AutoRestartUnits, auditStore.RecordContext) })
+	}
 	background.Go(func() { healthChecks.Run(ctx) })
 	background.Go(func() { monitoring.RunTLS(ctx, incidentStore, cfg.Origin, cfg.StaticOrigin) })
 	handler := api.New(api.Options{
@@ -82,6 +94,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 			projectHandler.Routes(router)
 			healthChecks.Routes(router)
 			deploymentHandler.Routes(router)
+			domainHandler.Routes(router)
 			incidentStore.Routes(router)
 			recoveryHandler.Routes(router)
 			assistant.Routes(router)
@@ -91,5 +104,8 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	if deployEnabled {
 		listeners = append(listeners, applicationListener{Address: cfg.StaticListen, Handler: deploymentHandler.Static(cfg.Origin)})
 	}
-	return listeners, func() { provider.Disconnect(); stop(); background.Wait() }, nil
+	if cfg.ProjectListen != "" {
+		listeners = append(listeners, applicationListener{Address: cfg.ProjectListen, Handler: domainHandler.Gateway()})
+	}
+	return listeners, func() { stop(); provider.Close(); background.Wait() }, nil
 }

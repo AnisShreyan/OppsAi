@@ -10,6 +10,8 @@ Group=oppsai-projects
 SupplementaryGroups=oppsai
 WorkingDirectory=/var/lib/oppsai
 Environment=HOME=/var/lib/oppsai
+# The root-only check permits activation only while the installer has its lock open.
+ExecCondition=+/usr/bin/bash -c 'test ! -e /usr/local/lib/oppsai/.update-pending || test /run/oppsai-update-activation -ef /run/oppsai-installer/lock'
 ExecStart=/usr/local/lib/oppsai/current/oppsai serve --config /etc/oppsai/config.json
 Restart=on-failure
 RestartSec=2s

@@ -26,7 +26,17 @@ export type Service = { name: string; status: string; pid?: number; enabled?: bo
 export type ProjectSummary = { name: string; path: string; runtime: string };
 export type Project = ProjectSummary & { id: string | number; createdAt: string };
 export type Incident = { id: string; title: string; severity: string; status: string; summary: string; firstSeen: string; lastSeen: string; service?: string };
-export type AIStatus = { available: boolean; connected: boolean; personalAccountAvailable: boolean; reason?: string };
+export type PendingAILogin = { verificationUrl: string; userCode: string };
+export type AIStatus = {
+	available: boolean;
+	connected: boolean;
+	inferenceVerified?: boolean;
+	personalAccountAvailable: boolean;
+	accountType?: 'chatgpt' | 'apiKey';
+	pendingLogin?: PendingAILogin;
+	loginError?: string;
+	reason?: string;
+};
 
 export class APIError extends Error {
 	constructor(public status: number, message: string, public details?: Record<string, unknown>) {

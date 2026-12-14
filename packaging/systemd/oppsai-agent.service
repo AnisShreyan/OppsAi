@@ -9,6 +9,7 @@ Type=simple
 Group=root
 RuntimeDirectory=oppsai-agent
 RuntimeDirectoryMode=0755
+ExecCondition=+/usr/bin/bash -c 'test ! -e /usr/local/lib/oppsai/.update-pending || test /run/oppsai-update-activation -ef /run/oppsai-installer/lock'
 ExecStart=/usr/local/lib/oppsai/current/oppsai-agent --socket=/run/oppsai-agent/agent.sock --dashboard-user=oppsai --terminal-user=oppsai-shell --terminal-group=oppsai-projects --project-root=/srv/oppsai/projects --units=/etc/oppsai/managed-units
 Restart=on-failure
 RestartSec=2s

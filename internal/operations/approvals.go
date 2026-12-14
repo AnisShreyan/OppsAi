@@ -76,24 +76,40 @@ func (a *Approvals) Claim(id, sessionID, incidentID string, now time.Time) (Rest
 	if !exists || plan.SessionID != sessionID || plan.IncidentID != incidentID {
 		return Restart{}, nil, ErrStale
 	}
-	if _, inUse := a.units[plan.Unit]; inUse || len(a.units) >= maxActiveUnits {
-		return Restart{}, nil, ErrBusy
+	finish, err := a.reserve(plan.Unit)
+	if err != nil {
+		return Restart{}, nil, err
 	}
 	delete(a.pending, id)
+	return plan, finish, nil
+}
+
+// Reserve shares the per-unit exclusion window with approval-backed recovery.
+func (a *Approvals) Reserve(unit string, now time.Time) (func(time.Time, bool), error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.prune(now)
+	return a.reserve(unit)
+}
+
+func (a *Approvals) reserve(unit string) (func(time.Time, bool), error) {
+	if _, inUse := a.units[unit]; inUse || len(a.units) >= maxActiveUnits {
+		return nil, ErrBusy
+	}
 	if a.units == nil {
 		a.units = make(map[string]unitClaim)
 	}
-	a.units[plan.Unit] = unitClaim{active: true}
+	a.units[unit] = unitClaim{active: true}
 	finish := func(now time.Time, dispatched bool) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if dispatched {
-			a.units[plan.Unit] = unitClaim{until: now.Add(cooldown)}
+			a.units[unit] = unitClaim{until: now.Add(cooldown)}
 		} else {
-			delete(a.units, plan.Unit)
+			delete(a.units, unit)
 		}
 	}
-	return plan, finish, nil
+	return finish, nil
 }
 
 func (a *Approvals) prune(now time.Time) {

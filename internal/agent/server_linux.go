@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -37,9 +38,11 @@ type identity struct {
 type server struct {
 	dashboard identity
 	terminal  identity
-	workspace string
+	workspace *os.File
 	systemd   systemd
 	terminals chan struct{}
+	workloads *workloadWorker
+	proxy     *caddyProxy
 }
 
 func peerUID(conn *net.UnixConn) (uint32, error) {
@@ -197,11 +200,19 @@ func Serve(ctx context.Context, cfg Config) error {
 	if !filepath.IsAbs(terminal.home) || terminal.home == "/" {
 		return errors.New("terminal account requires a private home directory")
 	}
-	root, err := filepath.EvalSymlinks(cfg.ProjectRoot)
-	if err != nil || root != cfg.ProjectRoot || !filepath.IsAbs(root) || root == "/" {
+	root := cfg.ProjectRoot
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
 		return errors.New("project root must exist without symbolic links")
 	}
-	info, err := os.Stat(root)
+	rootFD, err := unix.Openat2(unix.AT_FDCWD, root, &unix.OpenHow{
+		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return fmt.Errorf("open agent project root: %w", err)
+	}
+	workspace := os.NewFile(uintptr(rootFD), root)
+	defer workspace.Close()
+	info, err := workspace.Stat()
 	if err != nil || !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != 0 {
 		return errors.New("project root must be a root-owned directory")
 	}
@@ -209,14 +220,28 @@ func Serve(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("managed units policy: %w", err)
 	}
+	workloads, err := newWorkloadWorker(cfg, dashboard, terminal)
+	if err != nil {
+		return err
+	}
+	proxy, err := newCaddyProxy(cfg)
+	if err != nil {
+		return err
+	}
 	listener, err := listen(cfg.Socket, dashboard.gid)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
+	ctx, cancel := context.WithCancel(ctx)
 	cancelListener := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer cancelListener()
-	srv := server{dashboard: dashboard, terminal: terminal, workspace: root, systemd: systemd{units}, terminals: make(chan struct{}, 8)}
+	var handlers sync.WaitGroup
+	defer func() {
+		cancel()
+		handlers.Wait()
+	}()
+	srv := server{dashboard: dashboard, terminal: terminal, workspace: workspace, systemd: systemd{units}, terminals: make(chan struct{}, 8), workloads: workloads, proxy: proxy}
 	connections := make(chan struct{}, maxConnections)
 	slog.Info("Linux management agent is listening", "socket", cfg.Socket)
 	for {
@@ -229,11 +254,13 @@ func Serve(ctx context.Context, cfg Config) error {
 		}
 		select {
 		case connections <- struct{}{}:
-			go func() {
+			handlers.Go(func() {
 				defer func() { <-connections }()
 				defer conn.Close()
+				stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+				defer stop()
 				srv.handle(ctx, conn)
-			}()
+			})
 		default:
 			_ = conn.Close()
 		}
@@ -247,17 +274,29 @@ func (s server) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
 	var req request
-	if readMessage(conn, &req, 4096) != nil || !validRequest(req) {
+	if readMessage(conn, &req, 128*1024) != nil || !validRequest(req) {
 		_ = writeMessage(conn, response{Error: "forbidden"})
 		return
 	}
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	var result response
 	switch req.Op {
+	case "domain":
+		result = s.proxy.serve(ctx, *req.Domain)
+		_ = writeMessage(conn, result)
+		return
+	case "workload":
+		s.serveWorkload(ctx, conn, *req.Workload)
+		return
 	case "services":
 		result.Services, err = s.discover(ctx)
 	case "change":
 		err = s.systemd.Change(ctx, req.Unit, req.Action)
+	case "inspect-service":
+		state, inspectErr := s.systemd.Inspect(ctx, req.Unit)
+		result.Service, err = &state, inspectErr
+	case "restart-failed-service":
+		err = s.systemd.RestartFailed(ctx, req.Unit)
 	case "logs":
 		result.Logs, err = s.systemd.Logs(ctx, req.Unit)
 	case "terminal":
@@ -273,12 +312,24 @@ func (s server) handle(ctx context.Context, conn *net.UnixConn) {
 }
 
 func validRequest(req request) bool {
+	if req.Op == "domain" {
+		return req.Unit == "" && req.Action == "" && req.Path == "" && req.Workload == nil && req.Domain != nil && req.Domain.Valid()
+	}
+	if req.Domain != nil {
+		return false
+	}
+	if req.Op == "workload" {
+		return req.Unit == "" && req.Action == "" && req.Path == "" && req.Workload != nil && req.Workload.Valid()
+	}
+	if req.Workload != nil {
+		return false
+	}
 	switch req.Op {
 	case "services":
 		return req.Unit == "" && req.Action == "" && req.Path == ""
 	case "change":
-		return unitName.MatchString(req.Unit) && req.Action != "" && req.Path == ""
-	case "logs":
+		return unitName.MatchString(req.Unit) && validServiceAction(req.Action) && req.Path == ""
+	case "logs", "inspect-service", "restart-failed-service":
 		return unitName.MatchString(req.Unit) && req.Action == "" && req.Path == ""
 	case "terminal":
 		return req.Unit == "" && req.Action == "" && ValidTerminalPath(req.Path)
@@ -297,15 +348,30 @@ func (s server) serveTerminal(parent context.Context, conn *net.UnixConn, path s
 	}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Hour)
 	defer cancel()
-	// Bash resolves the user-controlled path only after the kernel drops privileges.
-	const enterProject = `umask 0002; cd -- "$1" || exit 1; exec /bin/bash --noprofile --norc -i`
+	fd, err := unix.Openat2(int(s.workspace.Fd()), path, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
+	})
+	if err != nil {
+		_ = writeMessage(conn, response{Error: "forbidden"})
+		return
+	}
+	project := os.NewFile(uintptr(fd), path)
+	// After the credential drop, require normal path permissions and verify
+	// that the working directory matches the confined directory descriptor.
+	const enterProject = `cd -P -- "$1" && [[ . -ef /proc/self/fd/3 ]] || exit 1
+exec 3<&-
+umask 0002
+exec /bin/bash --noprofile --norc -i`
 	cmd := exec.Command("/bin/bash", "--noprofile", "--norc", "-c", enterProject, "oppsai-shell", "./"+path)
-	cmd.Dir = s.workspace
+	cmd.Dir = s.workspace.Name()
+	cmd.ExtraFiles = []*os.File{project}
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + s.terminal.home, "USER=" + s.terminal.name, "LOGNAME=" + s.terminal.name, "TERM=xterm-256color", "LANG=C.UTF-8"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{
 		Uid: s.terminal.uid, Gid: s.terminal.gid, Groups: []uint32{s.terminal.group},
 	}}
 	master, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 80})
+	_ = project.Close()
 	if err != nil {
 		_ = writeMessage(conn, response{Error: "operation"})
 		return
@@ -337,9 +403,18 @@ func (s server) serveTerminal(parent context.Context, conn *net.UnixConn, path s
 	})
 	defer interrupt()
 	defer func() {
+		// Bash relays SIGHUP to its jobs. Give it time to do so before
+		// forcing a shell that ignores hangup to exit.
+		_ = cmd.Process.Signal(syscall.SIGHUP)
 		_ = master.Close()
-		_ = cmd.Process.Kill()
-		<-finished
+		timer := time.NewTimer(500 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-finished:
+		case <-timer.C:
+			_ = cmd.Process.Kill()
+			<-finished
+		}
 	}()
 
 	if err := writeMessage(conn, response{}); err != nil {
