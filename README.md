@@ -23,10 +23,6 @@ Compile on Linux or set `GOOS=linux` and `GOARCH=arm64` or `amd64` for the build
 
 Follow the [installation guide](docs/install.md) to build a signed fixture and install it on a disposable Ubuntu or Debian systemd host. Open the loopback dashboard through SSH port forwarding and sign in using the administrator account created on the VPS.
 
-The intended distribution command becomes usable when the public bootstrap and signed release are configured.
-
-```sh
-curl -fsSL https://oppsai.com/install.sh | bash
-```
+The same guide describes how to verify the official bootstrap before running it once the signed release is public.
 
 The dashboard works without an AI connection. See [assistant setup](docs/assistant.md) for the optional Codex App Server and API-key workflow.

@@ -11,10 +11,17 @@ permissions:
 
 jobs:
   test:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            machine: aarch64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -40,9 +47,20 @@ jobs:
           go vet -tags frontend ./...
       - name: Test installer signature and archive validation
         run: bash tests/installer-verification.sh
+      - name: Validate GoReleaser configuration
+        if: matrix.arch == 'amd64'
+        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
+        with:
+          version: v2.20.6
+          args: check
       - name: Build and test installation on the disposable systemd runner
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+          BUILD_ARCH: ${{ matrix.arch }}
         run: |
-          bash tests/package-fixture.sh "$RUNNER_TEMP/oppsai-fixture"
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          test "$(cat /proc/1/comm)" = systemd
+          bash tests/package-fixture.sh "$RUNNER_TEMP/oppsai-fixture" "$BUILD_ARCH" --lifecycle
           sudo env OPPSAI_DISPOSABLE_TEST=1 python3 tests/linux-smoke.py "$RUNNER_TEMP/oppsai-fixture"
       - name: Inspect service failures
         if: failure()

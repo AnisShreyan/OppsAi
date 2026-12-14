@@ -1,5 +1,96 @@
 # Verification and progress
 
+## Track F production signing settings recheck · 2026-12-14
+
+- After the operator reported saving the settings in `AnisShreyan/OppsAi`, a fresh read-only check of the signed-in repository settings still showed no `release-signing` environment and no tag rulesets. A separate public API request with a fresh query returned zero environments, HTTP 404 for `release-signing`, and an empty ruleset list. [Environments](https://github.com/AnisShreyan/OppsAi/settings/environments) · [Rulesets](https://github.com/AnisShreyan/OppsAi/settings/rules)
+- The Actions settings showed empty environment and repository lists for both secrets and variables. The signing secret entry, public PEM and fingerprint remain unverified on this repository. [Actions secrets](https://github.com/AnisShreyan/OppsAi/settings/secrets/actions) · [Actions variables](https://github.com/AnisShreyan/OppsAi/settings/variables/actions)
+- Screenshot comparison is pending. The operator reported sharing environment and ruleset screenshots, but no images were available in this chat or workspace. A fresh read-only public API request again returned zero environments and zero rulesets for `AnisShreyan/OppsAi`. This confirms the public metadata result, while the screenshots and any private signing settings still need verification. [Environment API](https://api.github.com/repos/AnisShreyan/OppsAi/environments) · [Ruleset API](https://api.github.com/repos/AnisShreyan/OppsAi/rulesets)
+- Production signing remains blocked until the saved protections and entries are visible on this repository. **Native AMD64 acceptance remains pending.** The public releases list was empty. No GitHub settings were changed, no workflow was dispatched, and no release was staged or published.
+
+## Track F production signing configuration check · 2026-12-14
+
+- The operator reported configuring production signing. A read-only check of the signed-in GitHub Settings UI for `AnisShreyan/OppsAi` showed no repository environments and no rulesets. The legacy tag protection page showed that protected tags had been deprecated. [Environments](https://github.com/AnisShreyan/OppsAi/settings/environments) · [Rulesets](https://github.com/AnisShreyan/OppsAi/settings/rules)
+- The signed-in Actions settings showed no environment or repository secrets and no environment or repository variables. The public REST check also returned HTTP 404 for `release-signing`, an empty ruleset list, and HTTP 401 for environment secret and variable metadata. Production key provisioning and its expected fingerprint remain unverified. The local checkout expects `OPPSAI_RELEASE_SIGNING_KEY_PEM`, `OPPSAI_RELEASE_PUBLIC_KEY_PEM`, and `OPPSAI_RELEASE_PUBLIC_KEY_SHA256` under `release-signing`. [Actions secrets](https://github.com/AnisShreyan/OppsAi/settings/secrets/actions) · [Actions variables](https://github.com/AnisShreyan/OppsAi/settings/variables/actions)
+- Production signing remains blocked until the settings are visible on the intended repository. **Native AMD64 acceptance remains pending.** This check made no GitHub changes, dispatched no workflow, and staged or published no release.
+
+## Track F production signing and HTTPS preparation · 2026-12-14
+
+- Prepared the protected workflow, a [release-key fingerprint helper](scripts/release-key-fingerprint.sh), and a [read-only HTTPS preflight](scripts/verify-https-bootstrap.sh). The workflow checks the configured public-key fingerprint before it builds and again before signing. `stage_draft` defaults to `false`. The HTTPS preflight authenticates the standalone bootstrap and manifest before downloading both archives, then checks that each contains the same bootstrap.
+- Selected the existing GitHub Releases HTTPS origin, `https://github.com/AnisShreyan/OppsAi/releases/download`. It uses GitHub's DNS and TLS. The six signed release assets must be available under the same versioned path. No separate domain was configured or assumed. A read-only public API check returned zero listed [environments](https://api.github.com/repos/AnisShreyan/OppsAi/environments), [rulesets](https://api.github.com/repos/AnisShreyan/OppsAi/rulesets) and [releases](https://api.github.com/repos/AnisShreyan/OppsAi/releases). The public results do not establish which private secrets or organization policies exist.
+
+| Local check | Observed result |
+| --- | --- |
+| `goreleaser release --skip=publish,sign,validate,changelog`, `scripts/sign-packages.sh`, `openssl dgst -sha256 -verify` and `scripts/verify-packages.sh` | Built and signed both Linux architectures in `dist/track-f-production-preflight/v0.1.0-alpha`. The bootstrap signature and both archives verified with a disposable key. |
+| Extracted workflow render step and `scripts/release-key-fingerprint.sh` | Accepted the matching fingerprint and rendered the same bootstrap bytes. Rejected missing and mismatched fingerprints. Parsed the workflow to confirm the draft step requires an explicit opt-in. |
+| `scripts/verify-https-bootstrap.sh` against a loopback TLS fixture | Downloaded and verified all six assets with a trusted test certificate. Rejected an untrusted certificate, an HTTPS-to-HTTP redirect, a non-HTTPS or empty base, and changes to the bootstrap, manifest or archive. The altered bootstrap and manifest cases stopped before archive downloads. |
+| Bash syntax checks, `bash tests/installer-verification.sh`, `goreleaser check` and `git diff --check` | Passed. |
+
+**Operator configuration still required**
+
+1. Create the GitHub `release-signing` environment. Set authorized required reviewers, prevent self-review, restrict it to the release-tag pattern `v*`, and protect release tag creation, updates and deletion with a repository ruleset.
+2. Provision the authorized production key in your approved key store. Set environment secret `OPPSAI_RELEASE_SIGNING_KEY_PEM` and environment variables `OPPSAI_RELEASE_PUBLIC_KEY_PEM` and `OPPSAI_RELEASE_PUBLIC_KEY_SHA256`. Use the helper to derive the fingerprint from the public PEM and distribute the trust anchor through a separately trusted channel. No production key or secret was created or changed here.
+3. Run native AMD64 systemd lifecycle and reboot acceptance. **Native AMD64 acceptance remains pending.** With the protected settings and approved tag in place, first run the signing workflow with `stage_draft` unchecked and review its results.
+4. Run the HTTPS preflight from the installation environment against the approved endpoint once the signed assets are available. To rehearse before publication, serve the same versioned asset layout on an approved private HTTPS endpoint and pass its base URL to the preflight. The final public asset path is still unverified.
+
+The [production runbook](docs/tracks/F-release.md#production-signing-setup) contains the exact settings and commands. No hosted workflow was dispatched and no release was staged or published.
+
+## Track F local security review · 2026-12-14
+
+- Reviewed the bootstrap trust chain, installed executable and configuration permissions, systemd service identities, the upgrade recovery gate and draft-release workflow. The installer now rejects unexpected and non-regular archive members and checks root ownership and write permissions of protected paths. The privileged CLI validates the release path and installer before executing it. Both systemd services now require a live installer activation while the recovery marker exists. An ordinary stale permit can no longer authorize startup.
+- The release workflow builds without the private key, then supplies it only to `scripts/sign-packages.sh` in the signing step. The helper validates both archive digests, the rendered bootstrap and the key pair, signs the bootstrap and the checksum manifest separately, and removes its temporary key. The installation instructions require verification with an independently trusted public key before running the bootstrap as root.
+
+| Check | Observed result |
+| --- | --- |
+| `bash tests/installer-verification.sh`, Bash syntax checks, `goreleaser check`, workflow YAML parse and `git diff --check` | Passed. The installer rejected wrong keys, modified or duplicate entries, unexpected archive members and non-regular members. Ambient `TAR_OPTIONS` did not affect the check. |
+| `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build` | Passed on macOS ARM64. Svelte reported zero errors and warnings. npm reported an advisory for the optional `fsevents` install script. |
+| `go test -count=1 -tags frontend ./...`, `go vet -tags frontend ./...` | Passed on macOS ARM64. The uncached tests ran outside the default sandbox for loopback access. |
+| Local `goreleaser release --skip=publish,sign,validate,changelog`, `scripts/sign-packages.sh`, `openssl dgst -sha256 -verify` and `scripts/verify-packages.sh` | Built and verified AMD64 and ARM64 at `dist/track-f-security/v0.1.0-alpha`. A mismatched signing key and an altered standalone bootstrap were rejected. The local signing key was disposable. |
+| Loopback HTTPS release download using a disposable TLS certificate and `install.sh --verify-only` | Verified a signed AMD64 download with a trusted certificate. Rejected both an untrusted certificate and an HTTPS-to-HTTP redirect. |
+| Extracted the draft-staging step from `.github/workflows/release.yml` and ran it against a local Git remote with a stub `gh` command | Accepted unchanged lightweight and annotated tags and passed `--draft` and `install.sh.sig` to the stub. Rejected a moved tag before calling `gh`. |
+| `tests/ssh-release-smoke.sh` with the hardened ARM64 lifecycle fixture | Passed on fresh Ubuntu 24.04 and Debian 13 ARM64 systemd VMs, including real guest reboots and automatic startup. The installer and root CLI rejected a group-writable installed installer. Both units stayed stopped during pending recovery with a stale permit. Signed upgrade, failed-activation recovery, password reset and data-preserving uninstall passed. Both guests were stopped after testing. |
+| Network-disabled Ubuntu ARM64 container with a synthetic activation permit | A live process's file descriptor matched the lock inode. After `SIGKILL` the abandoned symlink no longer matched. |
+
+**Remaining release blockers**
+
+- Native AMD64 lifecycle and reboot acceptance is still pending for this revision. Both architectures build locally. The systemd lifecycle still needs a native AMD64 host.
+- Configure and verify protected release tags and the `release-signing` environment, provision the production signing key, and distribute its trust anchor independently of the bootstrap. Verify the production HTTPS endpoint and exercise the revised draft workflow with those controls in place. The local review used only disposable keys and a loopback HTTPS endpoint.
+- Publication requires explicit approval. No draft or release was staged or published during this review.
+
+The stale-permit regression exercises the startup gate. An abrupt power cut during activation and production signing-key rotation were outside the local tests. The retained SQLite snapshot is service-owned, so disaster recovery from a compromised dashboard requires an independently protected backup.
+
+## Track F private SSH runner preparation · 2026-12-14
+
+- Added `tests/ssh-release-smoke.sh` and documented the private SSH invocation in `docs/tracks/F-release.md`. The driver verifies the base, upgrade and failed-activation archives locally. It streams only the rendered bootstrap, archives and signature files to the disposable guest. It checks the target architecture and systemd PID 1, requests a systemd reboot and requires a new Linux boot ID before continuing the lifecycle tests.
+- The local transfer check staged ten expected files and re-verified all three AMD64 archives through the staged bootstrap. `bash -n tests/ssh-release-smoke.sh`, `bash tests/installer-verification.sh`, `goreleaser check`, and `git diff --check` passed. The driver refused an AMD64 fixture against an ARM64 guest before installation.
+- `bash tests/ssh-release-smoke.sh --disposable lima-oppsai-track-f-ssh-final /private/tmp/oppsai-track-f-fixture arm64` passed on a fresh Ubuntu 24.04 ARM64 Lima guest with Lima's SSH configuration. The guest rebooted from boot ID `ab9fcd9c-9df2-4fe2-acd8-5b8e89550a46` to `114bc53c-7f41-4e0c-a797-22f9714c6728`. The run verified signed installation and reinstall, automatic startup of both services with existing data, signed upgrade, rejected equal and older versions, failed-activation recovery from SQLite, password reset and session revocation, and data-preserving uninstall. An earlier launch was interrupted when the driver file was edited while Bash still had it open. Its staged post-boot checks passed when resumed separately. Both guests were stopped.
+- `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed on macOS ARM64. The Go suite used cached test results and Svelte reported zero diagnostics.
+- Native AMD64 acceptance remains pending. All follow-up verification ran locally. No release was staged or published.
+
+## Track F native AMD64 follow-up · 2026-12-14
+
+- Built the AMD64 lifecycle fixture with `GOCACHE=/private/tmp/oppsai-ui-gocache bash tests/package-fixture.sh /private/tmp/oppsai-track-f-native-amd64-fixture amd64 --lifecycle`. Both packaged executables are statically linked x86-64 Linux binaries. OpenSSL and `sha256sum -c checksums.txt` verified all three locally signed archives. The SHA-256 digests are `171f79abb34260ed061d1db41398e25ca4cd7fda0da5587a32d7860274b3e501` for the base, `ef3646364650e059552fbbc1c4b65c175f9e01e757b8757d9b0795a4f90e46c2` for the upgrade, and `d5e31b9229665091479ea9e677006798bee5def91c49316e461ac32a80a7646d` for the deliberate activation-failure fixture.
+- Prepared a disposable GitHub-hosted x64 workflow with a digest-pinned Ubuntu 24.04 guest, mandatory KVM acceleration, and a guest boot ID comparison around `systemctl reboot`. Automatic approval review rejected uploading the unpublished Track F implementation and workflow to the public GitHub repository. A read-only `git ls-remote --exit-code origin refs/heads/codex/track-f-native-amd64` returned exit status 2, confirming the acceptance branch was absent. There was no workflow run, staging, or release publication.
+- Native signed install, reboot persistence, upgrade and failed-activation recovery, password reset, and uninstall remain pending. The available local host is macOS ARM64. The follow-up needs an approved private AMD64 systemd runner or host that can reboot.
+
+## Track F release packaging and lifecycle · 2026-12-14
+
+- The curl-compatible bootstrap detects native AMD64 or ARM64, authenticates the release manifest and archive, keeps setup on the controlling TTY, and installs the dashboard and agent under their packaged systemd identities. Installed upgrades check the live dashboard version and agent socket. A durable recovery record points to the checked pre-update database snapshot and gates dashboard startup while recovery is pending.
+- The GitHub Actions matrix builds signed test packages on native Ubuntu AMD64 and ARM64 systemd runners. The manually dispatched release workflow accepts a tag from `main`, requires both jobs, signs with a configured key, verifies both archives against the rendered installer, and stages a draft. This work did not stage or publish a release.
+
+| Check | Observed result |
+| --- | --- |
+| `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build` | Passed on macOS ARM64. Svelte reported zero errors and warnings. npm reported an install-script advisory for the optional macOS package `fsevents`. |
+| `go test -count=1 -tags frontend ./...`, `go vet -tags frontend ./...` | Passed. The uncached tests ran outside the default sandbox to allow loopback listeners. |
+| `bash tests/installer-verification.sh`, `goreleaser check` | Passed. Rejected missing or incorrect trust roots, a missing platform entry, altered manifest and archive, and duplicated digest and archive members. |
+| `goreleaser release --skip=publish,validate,changelog` with a local `v0.1.0-alpha` tag override and output path `dist/track-f/v0.1.0-alpha` | Built both architecture archives, including four stripped, statically linked Linux binaries. OpenSSL verified the detached signature, `sha256sum -c checksums.txt` matched both archives, and `scripts/verify-packages.sh` verified each archive and its embedded bootstrap against the standalone installer. The local build used a one-use RSA key and no Git tag or publishing token. |
+| `bash tests/package-fixture.sh /private/tmp/oppsai-track-f-fixture arm64 --lifecycle`, `python3 -u linux-smoke.py oppsai-track-f-fixture --phase before-reboot` and `--phase after-reboot` | Passed in fresh Ubuntu 24.04 and Debian 13 ARM64 systemd guests. Verified piped installation, hidden setup, repeat installation, a changed boot ID and automatic startup of both services, successful signed upgrade, rejection of equal and older tags, deliberately failed signed activation with dashboard startup gated, checked SQLite snapshot recovery, password reset with old password and session rejection, and data-preserving uninstall. |
+| `bash tests/lima-release-smoke.sh dist/track-f/v0.1.0-alpha /private/tmp/oppsai-track-e-lima.yaml` | Passed from provisioning through shutdown on a fresh Ubuntu 24.04 ARM64 systemd guest. The exact GoReleaser archive passed piped installation, boot persistence, password recovery and uninstall. Signed upgrades used the separate same-key lifecycle fixture above. The harness log is at `/private/tmp/oppsai-track-f-goreleaser-smoke.log`. |
+| `docker run --rm --network none --pull never --platform linux/amd64 … ubuntu:24.04` | Extracted the exact GoReleaser AMD64 archive. The emulated `x86_64` container ran `oppsai version` and `oppsai-agent --help`. The ARM64 Docker host cannot supply native AMD64 systemd boot acceptance. |
+
+The AMD64 archive SHA-256 is `b8ef85f4023b63525decfcf067863427423fc29f64c39ab22c91fb7a081990d3`. The ARM64 archive SHA-256 is `e1de00a001f79c7c840b4cf3d2e5bb948b6f3623db471cdefde51af1fe0103c1`. The directory also holds `install.sh`, `checksums.txt`, `checksums.txt.sig`, and `signing.pub`. An initial post-boot invocation found that both guests clear `/tmp` at boot. The corrected Lima driver stages the fixture and test script under `/var/tmp`.
+
+Open release gates are native AMD64 lifecycle and boot acceptance on this revision, protected production signing and bootstrap distribution, security review, and explicit publication approval. The disposable key authenticates local artifacts only. Public HTTPS release downloads and an abrupt power cut during a running update were outside the completed tests.
+
 ## Track E live-auth follow-up · 2026-12-14
 
 - Provisioned a separate disposable Ubuntu ARM64 systemd VM using the signed Track E fixture, Codex 0.172.0, bubblewrap and the Ubuntu bubblewrap AppArmor profile. Verified the fixture's OpenSSL signature and SHA-256 checksum, and confirmed that the signed dashboard was healthy.

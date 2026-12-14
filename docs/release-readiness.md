@@ -1,6 +1,6 @@
 # Release readiness for v0.1.0-alpha
 
-The repository contains a working private alpha. Publish after a native AMD64 installation run, security review, and configuration of the official release signing and bootstrap endpoints.
+The repository contains a working private alpha. The local Track F security review is recorded in [PROGRESS.md](../PROGRESS.md). The current release candidate still requires a passing native AMD64 lifecycle run and verification of the protected production signing workflow and bootstrap distribution. Operator settings and verification steps are in the [Track F release runbook](tracks/F-release.md#production-signing-setup). Publication requires explicit approval.
 
 ## Verified
 
@@ -8,10 +8,11 @@ The repository contains a working private alpha. Publish after a native AMD64 in
 - Disposable Ubuntu 24.04 and Debian 13 ARM64 VMs passed the real systemd installation, sign-in, workspace file and project management, nonroot PTY, service restart recovery, static rollback, SQLite backup, idempotent reinstall, and data-preserving uninstall.
 - Headless Chrome verified the Secure session cookie survives a reload and xterm runs real shell commands as the dedicated account on the packaged Ubuntu install.
 - Project monitoring reported a local HTTP service, opened an incident after two failures, and resolved it when disabled. Failed static publication generated an incident and preserved the previously published files.
-- The signed Debian test upgrade preserved project data and created a valid SQLite snapshot. Same-version and downgrade requests were rejected.
+- Track F verified cold-boot startup, a signed upgrade and failed-activation recovery, password reset with session revocation, and data-preserving uninstall on fresh Ubuntu 24.04 and Debian 13 ARM64 systemd guests. Upgrades preserved projects and rejected equal and older versions.
 - Public Git HTTPS import passed in Ubuntu ARM64 with Git 2.43.
 - Codex CLI 0.172.0 accepted initialization and a restricted ephemeral thread containing the typed diagnostic tool on Ubuntu ARM64.
 - Both Linux architectures compile with CGO disabled. The AMD64 binaries launched inside an emulated Ubuntu container.
+- A native AMD64 Ubuntu run passed on the earlier Track D revision. Track F's packaged upgrade, recovery and reboot changes need acceptance on the current revision.
 
 ## Known limitations
 

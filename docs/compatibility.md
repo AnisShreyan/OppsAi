@@ -2,9 +2,9 @@
 
 | Environment | Verified coverage |
 | --- | --- |
-| Ubuntu 24.04 ARM64, fresh systemd VM | Signed installation, Chrome login and real xterm session, file and project operations, verified restart recovery and replay rejection, HTTP and deployment incidents, static rollback, backup, reinstall, and data-preserving uninstall |
-| Debian 13 ARM64, fresh systemd VM | Signed installation, login, nonroot PTY, file and project operations, HTTP and deployment incidents, verified recovery, static rollback, backup, and data-preserving uninstall. A signed test upgrade preserved projects and rejected equal versions and downgrades |
-| Ubuntu 24.04 AMD64, emulated Linux container | Both compiled binaries launched. A native fresh-host systemd installation remains a release gate |
+| Ubuntu 24.04 ARM64, fresh systemd VM | Signed installation, boot persistence, signed upgrades and recovery from failed activation, password reset and session revocation, backup, reinstall, and data-preserving uninstall. Application coverage includes real xterm, file and project operations, verified service recovery, monitoring, and static rollback |
+| Debian 13 ARM64, fresh systemd VM | Signed installation, boot persistence, signed upgrades and recovery from failed activation, password reset and session revocation, backup, reinstall, and data-preserving uninstall. Application coverage includes a nonroot PTY, file and project operations, verified service recovery, monitoring, and static rollback |
+| Ubuntu 24.04 AMD64 | Both binaries launched in an emulated container. Native systemd acceptance passed on the earlier Track D revision. The revised Track F lifecycle remains a native release gate |
 | macOS ARM64 | Backend development, frontend type checking and embedding, release configuration, cross compilation |
 | Other Linux distributions and init systems | Compatibility unverified |
 
