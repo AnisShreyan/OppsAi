@@ -13,6 +13,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/AnisShreyan/OppsAi/internal/ai"
 	"github.com/AnisShreyan/OppsAi/internal/api"
 	"github.com/go-chi/chi/v5"
 )
@@ -127,7 +128,7 @@ func (h Handler) buildProject(w http.ResponseWriter, r *http.Request) {
 	raw, usage, err := h.Build(r.Context(), b.String(), schema, strings.TrimSpace(input.Model), strings.TrimSpace(input.Effort))
 	if err != nil {
 		h.record(r, "project.build", project.Path, "failed")
-		api.Error(w, http.StatusBadGateway, "Codex could not prepare a build proposal. Check the assistant connection, model, and usage, then try again.")
+		api.Error(w, ai.BuildErrorStatus(err), err.Error())
 		return
 	}
 	decoder := json.NewDecoder(strings.NewReader(raw))

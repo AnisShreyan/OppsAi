@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -431,12 +432,19 @@ func TestRPCRejectionKeepsSession(t *testing.T) {
 			}
 			waitForStatus(t, c, func(s Status) bool { return s.Connected })
 			emit := func(Event) error { return nil }
-			if err := c.Turn(ctx, "first", "", emit); err != errRejected || !c.Connected() {
+			if err := c.Turn(ctx, "first", "", emit); !errors.Is(err, errRejected) || !strings.Contains(err.Error(), "private provider details") || !c.Connected() {
 				t.Fatalf("rejected turn: %v, connected=%v", err, c.Connected())
 			}
 			if err := c.Turn(ctx, "second", "", emit); err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestProviderMessageRedactsCredentials(t *testing.T) {
+	err := rpcRejection(json.RawMessage(`{"code":-32602,"message":"Unsupported model. Authorization: Bearer secret-token sk-secret123"}`))
+	if !errors.Is(err, errRejected) || !strings.Contains(err.Error(), "Unsupported model") || strings.Contains(err.Error(), "secret-token") || strings.Contains(err.Error(), "sk-secret123") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

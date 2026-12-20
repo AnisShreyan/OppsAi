@@ -472,3 +472,9 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - `npm --prefix web ci`, `npm --prefix web run check` (0 warnings/errors), `npm --prefix web run build`, `go test -tags frontend ./...`, `go vet -tags frontend ./...`, `npm --prefix web test` (18 passed), and `bash -n` on both guided scripts passed on macOS ARM64. Reused the verified alpha.1 archive above. The public alpha packages have different one-use keys, so the guided update verifies the new package independently before invoking its managed update mode.
 - Public release run 50664615354 passed on native Ubuntu 24.04 AMD64 and ARM64 using the actual old and new packages. Both verified login, project, file, settings, backups, and repeat invocation. GitHub API release digests matched local SHA-256. Downloaded both updater URLs with curl and checked against scripts/update-alpha.sh. No user VPS accessed.
+
+### Alpha.2 provider errors
+
+- The user's Nginx log showed POST /api/projects/{id}/build returning 502 while health, status, usage and models returned 200. Changed project build responses to report provider error messages and RPC codes with credential-pattern redaction, returning 422 for provider rejection and distinct statuses for busy, disconnected and timed-out requests. No raw provider payloads in logs.
+- Tests cover rejection details, credential redaction, subsequent turns and the project build error response. npm ci/check/build and go test -tags frontend ./... / go vet -tags frontend ./... passed on macOS ARM64 after correcting the new test request content type.
+- Release workflow builds the package on GitHub and exercises existing alpha → alpha.1 → alpha.2 on native disposable systemd runners before publishing. No access to the user's VPS.

@@ -35,13 +35,13 @@ func TestRAGIndexingExcludesSecretsAndRanksMatches(t *testing.T) {
 		}
 	}
 	files := map[string]string{
-		"package.json":                `{"name":"demo","scripts":{"start":"node src/server.js"}}`,
-		"src/server.js":               "const http = require('http');\n// handles healthcheck endpoint\nconsole.log('ready');\n",
-		"src/other.js":                "export const value = 42;\n",
-		".env":                        "SECRET=should-not-be-indexed\n",
-		".git/config":                 "[core]\n",
-		"node_modules/pkg/index.js":   "module.exports = 'ignored';\n",
-		"binary.bin":                  "abc\x00def",
+		"package.json":              `{"name":"demo","scripts":{"start":"node src/server.js"}}`,
+		"src/server.js":             "const http = require('http');\n// handles healthcheck endpoint\nconsole.log('ready');\n",
+		"src/other.js":              "export const value = 42;\n",
+		".env":                      "SECRET=should-not-be-indexed\n",
+		".git/config":               "[core]\n",
+		"node_modules/pkg/index.js": "module.exports = 'ignored';\n",
+		"binary.bin":                "abc\x00def",
 	}
 	for rel, content := range files {
 		if err := os.WriteFile(filepath.Join(projectDir, rel), []byte(content), 0600); err != nil {
@@ -99,12 +99,16 @@ func TestProjectBuildReviewAndApply(t *testing.T) {
 	}
 
 	var capturedPrompt, capturedModel, capturedEffort string
+	var buildError error
 	h := Handler{
 		DB:          db,
 		Workspace:   workspace,
 		AIConnected: func() bool { return true },
 		Build: func(_ context.Context, prompt string, _ map[string]any, model, effort string) (string, *BuildUsage, error) {
 			capturedPrompt, capturedModel, capturedEffort = prompt, model, effort
+			if buildError != nil {
+				return "", nil, buildError
+			}
 			return `{
 				"summary":"Added Node entrypoint and removed obsolete file",
 				"files":[
@@ -118,6 +122,16 @@ func TestProjectBuildReviewAndApply(t *testing.T) {
 	}
 	r := chi.NewRouter()
 	h.Routes(r)
+
+	buildError = errors.New("Codex turn failed: selected model unavailable")
+	failed := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/projects/p2/build", strings.NewReader(`{"prompt":"test"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(failed, req)
+	if failed.Code != 422 || !strings.Contains(failed.Body.String(), buildError.Error()) {
+		t.Fatalf("expected provider error, got %d %s", failed.Code, failed.Body.String())
+	}
+	buildError = nil
 
 	buildReq := httptest.NewRequest(http.MethodPost, "/projects/p2/build", strings.NewReader(`{"prompt":"Set up Node app","model":"o4-mini","effort":"high"}`))
 	buildReq.Header.Set("Content-Type", "application/json")

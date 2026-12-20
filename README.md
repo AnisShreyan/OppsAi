@@ -6,7 +6,17 @@ OppsAi is a self-hosted Linux VPS management panel. The Go dashboard embeds a Sv
 
 This GitHub prerelease is for disposable test VMs. Choose the Linux test archive under Assets. The source code downloads are for developers. The archive includes both architectures and requires no source build. The bundled README predates public distribution. Use the download instructions below. See the [release readiness report](docs/release-readiness.md), [compatibility matrix](docs/compatibility.md), and [security model](docs/security.md).
 
-## Update an existing VPS
+## Update to v0.1.0-alpha.2
+
+For existing managed alpha or alpha.1 installations, take a VPS snapshot, pause project writes and run:
+
+```sh
+update=$(curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.2/update-alpha.sh) && sudo bash -c "$update" oppsai
+```
+
+The updater verifies the new release, backs up settings and workspace files, creates a SQLite snapshot and checks both services after the upgrade. The same dashboard URL and login remain available. Active terminals and memory-only API-key connections end during the restart. The project build dialog now displays Codex errors with credential redaction. See the [alpha.2 release](https://github.com/AnisShreyan/OppsAi/releases/tag/v0.1.0-alpha.2).
+
+## Update an existing VPS to alpha.1
 
 For a managed **v0.1.0-alpha → v0.1.0-alpha.1** installation, use the command below over SSH. The two preview archives have different signing keys. This script pins the new archive digest and verifies its installer and signed payload before upgrading in place. Do not uninstall or run the fresh installer.
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -628,7 +629,7 @@ func (c *Codex) turn(parent context.Context, prompt, thread, model, effort strin
 		if m.Method == "" && responseID(m) == id {
 			// A rejection before turn/started leaves no active turn to drain.
 			if len(m.Error) > 0 && turn == "" {
-				return errRejected
+				return rpcRejection(m.Error)
 			}
 			var reply struct{ Turn turnStatus }
 			if len(m.Error) > 0 || json.Unmarshal(m.Result, &reply) != nil ||
@@ -719,6 +720,11 @@ func (c *Codex) turn(parent context.Context, prompt, thread, model, effort strin
 					return errors.New("OpenAI API usage limit reached; check your API quota and billing")
 				}
 			}
+			if data.Turn.Error != nil {
+				if message := providerMessage(data.Turn.Error.Message); message != "" {
+					return fmt.Errorf("Codex turn failed: %s", message)
+				}
+			}
 			return errors.New("Codex did not complete the turn")
 		}
 	}
@@ -726,7 +732,10 @@ func (c *Codex) turn(parent context.Context, prompt, thread, model, effort strin
 
 type turnStatus struct {
 	ID, Status string
-	Error      *struct{ CodexErrorInfo json.RawMessage }
+	Error      *struct {
+		CodexErrorInfo json.RawMessage
+		Message        string
+	}
 }
 
 type turnNotification struct {

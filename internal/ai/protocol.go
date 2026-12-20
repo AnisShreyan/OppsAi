@@ -5,18 +5,56 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 var errProvider = errors.New("Codex App Server disconnected or rejected the request")
 
 // A matched RPC error ends only that request. Never expose provider payloads.
 var errRejected = errors.New("Codex rejected the request. Check the selected model, reasoning effort and account limits.")
+
+// Provider text is only shown to an authenticated operator. Strip common
+// credential formats, control characters, and bound its size before display.
+var credentialPattern = regexp.MustCompile(`(?i)(bearer[[:space:]]+[^[:space:]]+|sk-[a-z0-9_-]+|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+|(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password)["']?[[:space:]]*[:=][[:space:]]*["']?(?:bearer[[:space:]]+)?[^[:space:],;"'}]+)`)
+
+func providerMessage(message string) string {
+	message = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, message)
+	message = credentialPattern.ReplaceAllString(message, "[redacted]")
+	message = strings.TrimSpace(message)
+	chars := []rune(message)
+	if len(chars) > 500 {
+		message = string(chars[:500]) + "…"
+	}
+	return message
+}
+
+func rpcRejection(raw json.RawMessage) error {
+	var reply struct {
+		Code    int
+		Message string
+	}
+	if json.Unmarshal(raw, &reply) != nil {
+		return errRejected
+	}
+	if message := providerMessage(reply.Message); message != "" {
+		return fmt.Errorf("%w (RPC %d): %s", errRejected, reply.Code, message)
+	}
+	return errRejected
+}
 
 const diagnosticPermissions = "oppsai_diagnostics"
 
@@ -199,7 +237,7 @@ func (p *process) call(ctx context.Context, method string, params any, out any) 
 		}
 		if m.Method == "" && responseID(m) == id {
 			if len(m.Error) > 0 {
-				return errRejected
+				return rpcRejection(m.Error)
 			}
 			if out != nil && json.Unmarshal(m.Result, out) != nil {
 				return errProvider

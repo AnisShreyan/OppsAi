@@ -3,6 +3,8 @@ package ai
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
 )
 
 func (c *Codex) Structured(ctx context.Context, prompt string, schema map[string]any) (string, error) {
@@ -37,10 +39,31 @@ func (c *Codex) ProjectBuild(ctx context.Context, prompt string, schema map[stri
 		}
 		return nil
 	}); err != nil {
+		// The turn implementation constructs sanitized errors; it never returns
+		// Codex's raw error payload, prompt or credentials.
+		slog.Warn("Codex project build failed", "status", BuildErrorStatus(err))
 		return "", nil, err
 	}
 	if len(final) == 0 || len(final) > 128<<10 {
-		return "", usage, errors.New("missing or oversized project build proposal")
+		err := errors.New("missing or oversized project build proposal")
+		slog.Warn("Codex project build failed", "error", err, "response_bytes", len(final))
+		return "", usage, err
 	}
 	return final, usage, nil
+}
+
+// BuildErrorStatus distinguishes application errors from reverse proxy failures.
+func BuildErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, errBusy):
+		return http.StatusConflict
+	case errors.Is(err, errDisconnected), errors.Is(err, errUnavailable):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusRequestTimeout
+	case errors.Is(err, context.Canceled):
+		return http.StatusConflict
+	default:
+		return http.StatusUnprocessableEntity
+	}
 }
