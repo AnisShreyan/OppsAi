@@ -2,7 +2,9 @@
 
 OppsAi is a self-hosted Linux VPS management panel. The Go dashboard embeds a SvelteKit frontend and stores settings, sessions, projects, incidents, and audit events in SQLite. A separate agent handles restricted Linux operations over a Unix socket.
 
-The current target is **v0.1.0-alpha**. See the [release readiness report](docs/release-readiness.md), [compatibility matrix](docs/compatibility.md), and [security model](docs/security.md).
+**[Download v0.1.0-alpha for Linux AMD64 and ARM64 (35 MiB)](https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/downloads/oppsai_0.1.0-alpha_linux_test.tar.gz)** · [Installation guide](#install-oppsai)
+
+This public preview is for disposable test VMs. The archive includes both architectures and requires no source build. The bundled README predates public distribution. Use the download instructions below. See the [release readiness report](docs/release-readiness.md), [compatibility matrix](docs/compatibility.md), and [security model](docs/security.md).
 
 ## Dashboard features
 
@@ -19,7 +21,7 @@ Managed stacks support one HTTP app and up to three companion containers with pe
 
 ## Install OppsAi
 
-**v0.1.0-alpha is a private test build.** Use the single test archive on a disposable VM. Production deployment is pending native AMD64 lifecycle acceptance, protected signing, bootstrap verification and publication approval. Check [release readiness](docs/release-readiness.md) before deploying.
+**Use the public alpha on a disposable VM only.** Production deployment is pending native AMD64 lifecycle acceptance, protected signing, bootstrap verification and publication approval. Check [release readiness](docs/release-readiness.md) before deploying.
 
 ### Prepare the Linux host
 
@@ -40,13 +42,24 @@ For an offline test, provision these dependencies before disconnecting. A standa
 
 The file `oppsai_0.1.0-alpha_linux_test.tar.gz` contains both Linux builds, the embedded dashboard, management agent, units, default configuration, pinned installer, signed checksums, test public key and documentation. The installer selects the CPU automatically. The one-use signing key is discarded. **Verify the outer SHA-256 against the digest supplied independently by the builder** before extracting. A key shipped inside the archive cannot authenticate its source.
 
-From the build machine, replace the SSH destination throughout this guide. If you already have the archive, run the copy command from its directory.
+Connect with `ssh -t admin@your-vps`, replacing the destination with your VM login. After preparing the host, download the archive directly on the VM as your regular user.
 
 ```sh
-cd dist
-scp oppsai_0.1.0-alpha_linux_test.tar.gz admin@your-vps:
-ssh -t admin@your-vps
+cd "$HOME" &&
+  curl --disable --fail --show-error --location --proto '=https' --proto-redir '=https' \
+    --output oppsai_0.1.0-alpha_linux_test.tar.gz \
+    https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/downloads/oppsai_0.1.0-alpha_linux_test.tar.gz
 ```
+
+For an offline VM, download on your workstation and transfer with `scp oppsai_0.1.0-alpha_linux_test.tar.gz admin@your-vps:`.
+
+**SHA-256 for this public preview** (built from [4f3aab6](https://github.com/AnisShreyan/OppsAi/commit/4f3aab62bbe9e42e9b9a31a15b2c0d72a47b25e1))
+
+```text
+ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e
+```
+
+Compare this value through an independent trusted channel before running the installer as root. Locally rebuilt archives have different digests. Use the value printed by your builder for those.
 
 On the VM, run this block in Bash. Enter the trusted 64-character digest when prompted. The block ends after verification and makes no service changes.
 

@@ -435,3 +435,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - On macOS ARM64 with Node 26.15.0 and Go 1.27.5, `npm --prefix web ci` (fsevents script warning), `npm --prefix web run check` (zero errors/warnings), `npm --prefix web run build`, `go test -tags frontend ./...` and `go vet -tags frontend ./...` passed.
 - `bash scripts/package-local.sh` built both CPU packages and verified signatures and embedded installers. Final archive SHA-256 ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e. One-use test key only.
 - Docker bind mounts did not expose the file. Streamed it over stdin to `docker run --rm -i oppsai-local-systemd:ubuntu24.04 bash -ec` and ran the README verification block with HOME=/tmp. Digest, installer signature, both --verify-only checks and README hash comparison passed. No live systemd install, native AMD64 lifecycle, production signing or publication in this run. Release status unchanged.
+
+### 2026-12-20 — Public alpha download
+
+- GitHub Actions API reported CI success for 4f3aab6. Copied the previously verified dual-architecture archive unchanged into downloads/ and confirmed its recorded digest with `sha256sum -c -`. Added direct download, offline transfer and verification to README.md. The embedded guide is the original build snapshot.
+- Public test distribution only. No change to production readiness, signing or lifecycle evidence.

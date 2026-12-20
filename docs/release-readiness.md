@@ -1,6 +1,6 @@
 # Release readiness for v0.1.0-alpha
 
-The repository contains a working private alpha. The local Track F security review is recorded in [PROGRESS.md](../PROGRESS.md). The current release candidate still requires a passing native AMD64 lifecycle run and verification of the protected production signing workflow and bootstrap distribution. Operator settings and verification steps are in the [Track F release runbook](tracks/F-release.md#production-signing-setup). Publication requires explicit approval.
+The public alpha archive is for disposable test VMs only. The local Track F security review is recorded in [PROGRESS.md](../PROGRESS.md). The current release candidate still requires a passing native AMD64 lifecycle run and verification of the protected production signing workflow and bootstrap distribution. Operator settings and verification steps are in the [Track F release runbook](tracks/F-release.md#production-signing-setup). Production publication requires explicit approval.
 
 ## Verified
 
