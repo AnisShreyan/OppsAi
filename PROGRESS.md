@@ -462,3 +462,12 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 ### 2026-12-20 — Codex repair
 
 - `bash -n scripts/get-oppsai.sh` passed. Checked official rust-v0.172.0 Linux musl SHA-256 values via GitHub API. In disposable Ubuntu ARM64 Docker, downloaded the official archive and tested the helper with cached download, apt, restart and doctor stubs. Real digest, extraction, `runuser -u oppsai -- /usr/local/bin/codex --version` and App Server initialize passed. Confirmed Nginx helper and domain validation still load in Linux Bash. No live VPS, full systemd restart, AMD64 execution or sign-in tested.
+
+### 2026-12-20 — Codex request rejection and gateway handling
+
+- Fixed a test fixture quoting error during development. `go test -tags frontend ./internal/ai`, `go test -race ./internal/ai`, `go test -tags frontend ./...`, `go vet -tags frontend ./...`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (18 passed) and `git diff --check` passed. Mock RPC rejections allowed a subsequent turn. A simulated HTML 502 on status recovered without a POST.
+- `cd build/502 && bash package.sh` used a local copy of scripts/package-local.sh with adjusted working directory and test tag v0.1.0-alpha.1. Both Linux payloads verified, SHA-256 3a94e4a2d460ce9a737da0e3f67ae99dc91a4717ec5dab19ce87f67c1ca626e9. Fresh VM fixture only. No GitHub release or VPS changes. No live proxy logs, credentials or reproduction of the reported 502.
+
+### v0.1.0-alpha.1 release preparation
+
+- `npm --prefix web ci`, `npm --prefix web run check` (0 warnings/errors), `npm --prefix web run build`, `go test -tags frontend ./...`, `go vet -tags frontend ./...`, `npm --prefix web test` (18 passed), and `bash -n` on both guided scripts passed on macOS ARM64. Reused the verified alpha.1 archive above. The public alpha packages have different one-use keys, so the guided update verifies the new package independently before invoking its managed update mode.

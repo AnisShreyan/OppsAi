@@ -51,7 +51,7 @@ while IFS= read -r line; do
       case "$scenario" in
         declined)
           printf '{"method":"account/login/completed","params":{"loginId":"login-id","success":false,"error":"provider secret"}}\n' ;;
-        success|unauthorized|usage)
+        success|unauthorized|usage|reject-*)
           umask 077
           printf '{}\n' > "$HOME/auth.json"
           account='{"type":"chatgpt"}'
@@ -72,8 +72,18 @@ while IFS= read -r line; do
       : > "$state/logged-out"
       printf '{"id":%s,"result":{}}\n' "$id" ;;
     *'"method":"thread/start"'*'"ephemeral":true'*'"permissions":"oppsai_diagnostics"'*)
+      if [ "$scenario" = "reject-thread" ]; then
+        scenario=success
+        printf '{"id":%s,"error":{"code":-32602,"message":"private provider details"}}\n' "$id"
+        continue
+      fi
       printf '{"id":%s,"result":{"thread":{"id":"thread-id"}}}\n' "$id" ;;
     *'"method":"turn/start"'*'"permissions":"oppsai_diagnostics"'*)
+      if [ "$scenario" = "reject-turn" ]; then
+        scenario=success
+        printf '{"id":%s,"error":{"code":-32602,"message":"private provider details"}}\n' "$id"
+        continue
+      fi
       printf '{"id":%s,"result":{"turn":{"id":"turn-id"}}}\n' "$id"
       printf '{"method":"item/commandExecution/requestApproval","id":"denied","params":{}}\n'
       IFS= read -r decision
@@ -407,5 +417,26 @@ func TestCodexModelsAndSelectedTurn(t *testing.T) {
 		if err := <-errs; err != nil {
 			t.Fatalf("concurrent RPC failed: %v", err)
 		}
+	}
+}
+
+func TestRPCRejectionKeepsSession(t *testing.T) {
+	for _, scenario := range []string{"reject-thread", "reject-turn"} {
+		t.Run(scenario, func(t *testing.T) {
+			c := mockCodex(t, scenario)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := c.StartPersonalLogin(ctx); err != nil {
+				t.Fatal(err)
+			}
+			waitForStatus(t, c, func(s Status) bool { return s.Connected })
+			emit := func(Event) error { return nil }
+			if err := c.Turn(ctx, "first", "", emit); err != errRejected || !c.Connected() {
+				t.Fatalf("rejected turn: %v, connected=%v", err, c.Connected())
+			}
+			if err := c.Turn(ctx, "second", "", emit); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

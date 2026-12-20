@@ -152,9 +152,9 @@ install_codex() {
 }
 
 main() {
-  local archive=oppsai_0.1.0-alpha_linux_test.tar.gz
-  local digest=ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e
-  local url=https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha
+  local archive=oppsai_0.1.0-alpha.1_linux_test.tar.gz
+  local digest=3a94e4a2d460ce9a737da0e3f67ae99dc91a4717ec5dab19ce87f67c1ca626e9
+  local url=https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.1
   local arch tool
   local -a elevate=()
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -164,7 +164,7 @@ main() {
     ''|--verify-only|--codex-only) ;;
     *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only]' >&2; exit 2 ;;
   esac
-  echo 'OppsAi v0.1.0-alpha | Disposable test VPS only'
+  echo 'OppsAi v0.1.0-alpha.1 | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
   . /etc/os-release
   case "$ID:${VERSION_ID:-}" in
@@ -200,25 +200,12 @@ main() {
   printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
   tar -xzf "$archive" --strip-components=1
   openssl dgst -sha256 -verify test.pub -signature install.sh.sig install.sh
-  OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha "linux_$arch"
+  OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.1 "linux_$arch"
   if [[ ${1:-} == --verify-only ]]; then echo 'Verification complete. Nothing installed.'; return; fi
   echo '[3/3] Installing dashboard and agent. Enter your sudo password if prompted.'
   echo 'Choose a dashboard username and a password of at least 12 bytes. Password input is hidden.'
-  # The published alpha exits on password errors. Retry only those errors.
-  # Prompts and hidden input use /dev/tty, never this diagnostics file.
-  local domain code
-  if (( EUID != 0 )); then sudo -v; fi
-  while true; do
-    if "${elevate[@]}" env OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh 2>"$work/errors"; then
-      cat "$work/errors" >&2
-      break
-    else
-      code=$?
-      cat "$work/errors" >&2
-      grep -Fxq -e 'oppsai: password must be 12–1024 bytes' -e 'oppsai: passwords do not match' "$work/errors" || return "$code"
-      echo 'Please enter your username again and choose a valid password.'
-    fi
-  done
+  local domain
+  "${elevate[@]}" env OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh
   read -rp 'Install Codex CLI and bubblewrap for the optional assistant? [y/N] ' answer
   if [[ ${answer,,} == y || ${answer,,} == yes ]]; then
     "${elevate[@]}" bash -c "$codex_setup" || echo 'Codex setup failed. Retry with --codex-only.' >&2

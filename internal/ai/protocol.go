@@ -15,6 +15,9 @@ import (
 
 var errProvider = errors.New("Codex App Server disconnected or rejected the request")
 
+// A matched RPC error ends only that request. Never expose provider payloads.
+var errRejected = errors.New("Codex rejected the request. Check the selected model, reasoning effort and account limits.")
+
 const diagnosticPermissions = "oppsai_diagnostics"
 
 type message struct {
@@ -195,7 +198,10 @@ func (p *process) call(ctx context.Context, method string, params any, out any) 
 			return err
 		}
 		if m.Method == "" && responseID(m) == id {
-			if len(m.Error) > 0 || out != nil && json.Unmarshal(m.Result, out) != nil {
+			if len(m.Error) > 0 {
+				return errRejected
+			}
+			if out != nil && json.Unmarshal(m.Result, out) != nil {
 				return errProvider
 			}
 			return nil

@@ -13,3 +13,23 @@ Codex stores your ChatGPT credentials in `codex-home/auth.json` beside the OppsA
 Enter your OpenAI API key in the assistant. Codex keeps it in memory for the life of the connection. Reconnect after a service restart or provider disconnection. The first streamed turn checks upstream authorization and quota. The API reports `inferenceVerified` after a successful turn. The Track E acceptance harness supports real inference using `--live-key` on a disposable systemd host.
 
 The assistant streams advisory responses and reads aggregated resource metrics through a typed diagnostic tool. Codex runs in a separate empty `codex-work` directory with a read-only permission profile and no command network access. OppsAi disables shell tools, connectors, agents, computer use and web search. The assistant has no OppsAi terminal or management-agent tools. Incident review sends bounded status for the selected service. Recovery runs separately with explicit approval or an opt-in per-unit policy and verifies the observed service state.
+
+## Troubleshoot disconnects and HTTP 502
+
+Use the browser Network tab to identify the failing request path, time, status and response content type. A generic gateway error means the browser did not receive a usable OppsAi error message. It does not establish that Codex signed out. Avoid resubmitting a project build until you know whether the first request completed.
+
+Run these read-only checks on the VPS over SSH. Substitute your actual dashboard hostname. The loopback address assumes the default listener.
+
+```sh
+curl -sS --max-time 5 http://127.0.0.1:8088/healthz
+curl -sS --max-time 10 https://panel.example.com/healthz
+sudo systemctl show oppsai.service -p ActiveState -p NRestarts -p Result
+sudo journalctl -u oppsai.service --since '15 minutes ago' --no-pager -n 50
+sudo tail -n 30 /var/log/nginx/error.log
+```
+
+- If loopback fails, check service exits or memory pressure in the journal before restarting. A dashboard restart loses in-memory API keys and active chats.
+- If only HTTPS fails, inspect Nginx upstream errors and confirm that the dashboard site proxies to the configured loopback listener. Check any external gateway too.
+- If both succeed, inspect the failing API request itself. An explicit authentication rejection requires reconnecting. A model or quota error calls for checking model access or usage before retrying.
+
+Share only the failing path, timestamp, health results and relevant redacted error lines. Keep cookies, authorization headers, device codes, request bodies and credential files private.

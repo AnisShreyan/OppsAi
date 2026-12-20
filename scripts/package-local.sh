@@ -5,7 +5,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 umask 077
 export COPYFILE_DISABLE=1
 unset TAR_OPTIONS OPPSAI_RELEASE_SIGNING_KEY_PEM
-tag=v0.1.0-alpha
+tag=v0.1.0-alpha.1
 name=oppsai_${tag#v}_linux_test
 mkdir -p dist
 work=$(mktemp -d dist/.package.XXXXXXXX)

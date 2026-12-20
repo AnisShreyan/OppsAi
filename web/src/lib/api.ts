@@ -114,7 +114,10 @@ export async function request(path: string, init: RequestInit = {}) {
 	}
 	const body: unknown = await response.json().catch(() => null);
 	const details = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
-	throw new APIError(response.status, typeof details?.error === 'string' ? details.error : 'Request failed (' + response.status + ')', details);
+	const fallback = response.status === 502
+		? 'Gateway error (502). Check the OppsAi dashboard service and reverse proxy before retrying.'
+		: 'Request failed (' + response.status + ')';
+	throw new APIError(response.status, typeof details?.error === 'string' ? details.error : fallback, details);
 }
 
 export async function api<T = void>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {

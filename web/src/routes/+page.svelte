@@ -190,7 +190,13 @@
 		checkingAI = true;
 		aiError = '';
 		try {
-			const value = await api<AIStatus>('/ai/status');
+			// Retry only the read-only status probe. Never replay a submitted turn.
+			const value = await api<AIStatus>('/ai/status').catch(async (error) => {
+				if (!(error instanceof APIError && error.status === 502)) throw error;
+				await new Promise((resolve) => setTimeout(resolve, 750));
+				if (current !== generation || id !== aiRequest) throw error;
+				return api<AIStatus>('/ai/status');
+			});
 			if (current === generation && id === aiRequest) {
 				status = value;
 				return value;

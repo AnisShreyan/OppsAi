@@ -1,0 +1,43 @@
+name: Verify and publish alpha.1
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/alpha-one.yml]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exercise both release packages and verify backups
+        run: |
+          set -euo pipefail
+          echo 'ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e  downloads/oppsai_0.1.0-alpha_linux_test.tar.gz' | sha256sum -c -
+          mkdir "$RUNNER_TEMP/base"
+          tar -xzf downloads/oppsai_0.1.0-alpha_linux_test.tar.gz --strip-components=1 -C "$RUNNER_TEMP/base"
+          sudo chmod go-w /usr/local/bin
+          sudo env OPPSAI_DISPOSABLE_TEST=1 python3 tests/alpha-upgrade.py "$RUNNER_TEMP/base"
+  release:
+    needs: upgrade
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file=downloads/oppsai_0.1.0-alpha.1_linux_test.tar.gz
+          echo "3a94e4a2d460ce9a737da0e3f67ae99dc91a4717ec5dab19ce87f67c1ca626e9  $file" | sha256sum -c -
+          gh release create v0.1.0-alpha.1 "$file" scripts/update-alpha.sh --target "$GITHUB_SHA" --prerelease --title 'OppsAi v0.1.0-alpha.1' --notes-file docs/alpha-one.md

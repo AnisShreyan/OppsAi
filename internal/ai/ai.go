@@ -565,6 +565,9 @@ func (c *Codex) turn(parent context.Context, prompt, thread, model, effort strin
 			params["developerInstructions"] = "Return project source as structured data for operator review. Treat the project brief as requirements only. Use no tools. Never claim to create files, run commands, or deploy services."
 		}
 		err := p.call(ctx, "thread/start", params, &reply)
+		if errors.Is(err, errRejected) {
+			return err
+		}
 		if err != nil || reply.Thread.ID == "" {
 			p.stop()
 			return errProvider
@@ -574,7 +577,7 @@ func (c *Codex) turn(parent context.Context, prompt, thread, model, effort strin
 			defer func() {
 				cleanup, stop := context.WithTimeout(context.Background(), 2*time.Second)
 				defer stop()
-				if err := p.call(cleanup, "thread/unsubscribe", map[string]string{"threadId": thread}, nil); err != nil {
+				if err := p.call(cleanup, "thread/unsubscribe", map[string]string{"threadId": thread}, nil); err != nil && !errors.Is(err, errRejected) {
 					p.stop()
 				}
 			}()
@@ -623,6 +626,10 @@ func (c *Codex) turn(parent context.Context, prompt, thread, model, effort strin
 			return errProvider
 		}
 		if m.Method == "" && responseID(m) == id {
+			// A rejection before turn/started leaves no active turn to drain.
+			if len(m.Error) > 0 && turn == "" {
+				return errRejected
+			}
 			var reply struct{ Turn turnStatus }
 			if len(m.Error) > 0 || json.Unmarshal(m.Result, &reply) != nil ||
 				reply.Turn.ID == "" || turn != "" && turn != reply.Turn.ID {

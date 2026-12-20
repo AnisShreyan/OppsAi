@@ -669,3 +669,17 @@ test('builds inside a project with RAG context, model selection, and ChatGPT tok
 	assert.equal(buildReq.csrf, session.csrf);
 	assert.equal(applyReq.csrf, session.csrf);
 });
+
+test('retries a transient gateway failure on the assistant status probe', async (t) => {
+	let checks = 0;
+	const { page, requests } = await dashboard(t, {
+		'GET /api/sessions': () => json([]),
+		'GET /api/ai/status': () => ++checks === 1
+			? { status: 502, body: '<html>Bad Gateway</html>' }
+			: json(disconnected)
+	});
+	await page.goto(origin + '/#settings');
+	await button(page, 'Connect').click();
+	assert.equal(checks, 2);
+	assert.equal(requests.some(({ key }) => key.startsWith('POST /api/ai/')), false);
+});
