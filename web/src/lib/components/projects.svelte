@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ArrowLeft, Folder, FolderOpen, Plus, ScanSearch, Sparkles } from '@lucide/svelte';
-	import { APIError, api, errorMessage, formatDate, type Project, type ProjectSummary } from '../api';
+	import { ArrowLeft, Folder, FolderOpen, Plus, ScanSearch, Sparkles, Boxes, Radio, ArrowUpRight } from '@lucide/svelte';
+	import { APIError, api, errorMessage, formatDate, type Project, type ProjectSummary, type InventoryItem, type AIStatus } from '../api';
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 	import State from './state.svelte';
@@ -11,11 +11,13 @@
 	import Workload from './project-workload.svelte';
 	import Domain from './project-domain.svelte';
 	import Health from './project-health.svelte';
+	import ProjectDraft from './project-draft.svelte';
 
-	let { onassist, ondirty, onleave }: {
+	let { onassist, ondirty, onleave, ai }: {
 		onassist: (prompt: string) => void;
 		ondirty: (dirty: boolean) => void;
 		onleave: () => boolean;
+		ai?: AIStatus;
 	} = $props();
 	let projects = $state<Project[]>([]);
 	let project = $state<Project>();
@@ -23,6 +25,20 @@
 	const unregistered = $derived(discovered?.filter((item) => !projects.some((project) => project.path === item.path)));
 	let loading = $state(true);
 	let error = $state('');
+	let inventory = $state<InventoryItem[]>([]);
+	let inventoryError = $state('');
+	let readingInventory = $state(false);
+	let drafting = $state(false);
+	const sections = [
+		{ id: 'registered', name: 'Registered' },
+		{ id: 'runtime', name: 'Running on VPS' },
+		{ id: 'workspace', name: 'Workspace discovery' }
+	] as const;
+	let section = $state<(typeof sections)[number]['id']>('registered');
+	let filter = $state('');
+	const visibleInventory = $derived(inventory.filter((item) => [
+		item.name, item.kind, item.stack, item.projectPath, ...(item.ports ?? [])
+	].join(' ').toLowerCase().includes(filter.trim().toLowerCase())));
 	let discoveryError = $state('');
 	let scanning = $state(false);
 	let dialog = $state(false);
@@ -40,13 +56,14 @@
 	let path = $state('');
 	const directoryPattern = /^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,63}$/.source;
 	let repository = $state('');
-	type Capabilities = Record<Method | 'deploy' | 'domains', boolean> & { workloads?: boolean };
+	type Capabilities = Record<Method | 'deploy' | 'domains', boolean> & { workloads?: boolean; ai?: boolean };
 	let capabilities = $state<Capabilities>();
 	let capabilityError = $state('');
 	let checkingCapabilities = $state(true);
 	const creationAvailable = $derived(methods.some(({ id }) => capabilities?.[id]));
+	const aiDraftAvailable = $derived(ai ? ai.connected : capabilities?.ai === true);
 	const deploymentAvailable = $derived(capabilities?.deploy === true && project?.runtime === 'static');
-	const workloadAvailable = $derived(capabilities?.workloads === true && project?.runtime !== 'static');
+	const workloadAvailable = $derived(capabilities?.workloads === true && project?.runtime !== 'static' && project?.runtime !== 'compose');
 	const domainsAvailable = $derived(capabilities?.domains === true && (deploymentAvailable || workloadAvailable));
 	const views = $derived(['overview', 'files', 'terminal', 'health',
 		...(deploymentAvailable || workloadAvailable ? ['deployment'] : []), ...(domainsAvailable ? ['domain'] : [])]);
@@ -66,6 +83,8 @@
 	onMount(() => {
 		void load();
 		void loadCapabilities();
+		void readInventory();
+		void scan();
 	});
 
 	async function loadCapabilities() {
@@ -81,7 +100,39 @@
 		}
 	}
 
+	async function readInventory() {
+		if (readingInventory) return;
+		readingInventory = true;
+		inventoryError = '';
+		try {
+			inventory = await api<InventoryItem[]>('/projects/inventory');
+		} catch (cause) {
+			inventoryError = errorMessage(cause);
+		} finally {
+			readingInventory = false;
+		}
+	}
+
+	function discover() {
+		section = 'workspace';
+		void scan();
+		void readInventory();
+	}
+
+	function projectCreated(value: Project) {
+		drafting = false;
+		project = value;
+		detail = 'overview';
+		void load();
+		void scan();
+	}
+
+	function runtimeLabel(kind: string) {
+		return ({ docker: 'Docker', podman: 'Managed Podman', listener: 'TCP listener', process: 'Process', systemd: 'systemd' } as Record<string, string>)[kind] ?? kind;
+	}
+
 	async function scan() {
+		if (scanning) return;
 		scanning = true;
 		discoveryError = '';
 		try {
@@ -159,7 +210,8 @@
 				<div><dt>Workspace path</dt><dd class="mono">{project.path}</dd></div>
 				<div><dt>Registered</dt><dd>{formatDate(project.createdAt)}</dd></div>
 			</dl>
-			{#if !deploymentAvailable && !workloadAvailable}<p class="support-note">Deployment is unavailable for this project on this host.</p>{/if}
+			{#if project.runtime === 'compose'}<p class="support-note">Review the Compose file and setup steps in Files. This stack needs a separate Compose runtime.</p>
+			{:else if !deploymentAvailable && !workloadAvailable}<p class="support-note">Deployment is unavailable for this project on this host.</p>{/if}
 		{:else if detail === 'files'}
 			<Files initialPath={project.path} {onassist} {ondirty} />
 		{:else if detail === 'terminal'}
@@ -175,10 +227,31 @@
 		{/if}
 	</section>
 {:else}
-	<div class="toolbar">
-		<Button onclick={scan} disabled={scanning || loading}><ScanSearch size={17} /> Discover projects</Button>
-		<Button class="push" onclick={() => onassist('Help me plan a new project on this VPS. Ask for the intended runtime and requirements.')}><Sparkles size={16} /> Plan with AI</Button>
-		<Button variant="primary" onclick={() => add()} disabled={!creationAvailable}><Plus size={17} /> Add project</Button>
+	<div class="project-banner">
+		<div class="project-banner-copy">
+			<span class="project-banner-icon"><Boxes size={23} /></span>
+			<div><h2>VPS workspace</h2><p>Register projects, review active workloads, and deploy releases.</p></div>
+		</div>
+		<div class="actions">
+			{#if aiDraftAvailable}
+				<Button onclick={() => drafting = true}><Sparkles size={16} /> Create with AI</Button>
+			{:else}
+				<Button onclick={() => onassist('')}><Sparkles size={16} /> Connect AI</Button>
+			{/if}
+			<Button variant="primary" onclick={() => add()} disabled={!creationAvailable}><Plus size={17} /> Add project</Button>
+		</div>
+	</div>
+	<div class="project-navigation">
+		<div class="tab-strip" aria-label="Project sections">
+			{#each sections as item (item.id)}
+				<Button variant="ghost" aria-pressed={section === item.id} onclick={() => section = item.id}>
+					{item.name}
+					{#if item.id === 'registered' && !loading && !error}<span class="tab-count">{projects.length}</span>{/if}
+					{#if item.id === 'runtime' && !readingInventory && !inventoryError}<span class="tab-count">{inventory.length}</span>{/if}
+				</Button>
+			{/each}
+		</div>
+		<Button onclick={discover} disabled={scanning}><ScanSearch size={17} /> Discover projects</Button>
 	</div>
 	{#if checkingCapabilities}
 		<p class="support-note" role="status">Checking project capabilities…</p>
@@ -187,27 +260,61 @@
 	{:else if !creationAvailable}
 		<p class="support-note">Project registration is unavailable on this host.</p>
 	{/if}
-	<State {loading} {error} empty={!projects.length ? 'No projects registered.' : undefined} retry={load} />
-	{#if !loading && !error && projects.length}
-		<div class="table-panel">
-			<table>
-				<thead><tr><th>Project</th><th>Runtime</th><th>Workspace path</th><th>Registered</th></tr></thead>
-				<tbody>
-					{#each projects as item (item.id)}
-						<tr>
-							<td><Button variant="ghost" class="table-link" onclick={() => open(item)}><Folder size={17} />{item.name}</Button></td>
-							<td>{item.runtime || 'Unknown'}</td>
-							<td class="mono">{item.path}</td>
-							<td>{formatDate(item.createdAt)}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-	{/if}
-	{#if scanning || discoveryError || discovered}
-		<section class="section" aria-labelledby="discovery-heading">
-			<div class="section-heading"><h2 id="discovery-heading">Discovered projects</h2></div>
+	{#if section === 'registered'}
+		<State {loading} {error} empty={!projects.length ? 'No projects registered.' : undefined} retry={load} />
+		{#if !loading && !error && projects.length}
+			<ul class="project-grid">
+				{#each projects as item (item.id)}
+					{@const running = inventory.filter((workload) => workload.projectPath === item.path)}
+					<li class="panel project-card">
+						<div class="project-card-header">
+							<span class="project-card-icon"><Folder size={19} /></span>
+							<Button variant="ghost" class="icon-button" aria-label={'Open ' + item.name} onclick={() => open(item)}><ArrowUpRight size={18} /></Button>
+						</div>
+						<h3><button type="button" onclick={() => open(item)}>{item.name}</button></h3>
+						<p class="mono muted">{item.path}</p>
+						<div class="project-card-footer">
+							<span class="connection">{item.runtime || 'Unknown runtime'}</span>
+							{#if !inventoryError && running.length}<span class="connection connected"><i></i>{running.length} active</span>{/if}
+							<span class="muted">{formatDate(item.createdAt)}</span>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	{:else if section === 'runtime'}
+		<section class="runtime-section" aria-label="Running on VPS">
+			<div class="section-heading">
+				<div><h2>Detected workloads</h2><p class="muted">Docker and managed Podman containers, active systemd units, workspace processes, and visible TCP listeners.</p></div>
+				<Button onclick={readInventory} disabled={readingInventory}><Radio size={16} /> Refresh inventory</Button>
+			</div>
+			{#if inventory.length}<input class="inventory-search" aria-label="Filter workloads" placeholder="Filter by name, project or port" bind:value={filter} />{/if}
+			<State loading={readingInventory} error={inventoryError} empty={!visibleInventory.length ? (filter ? 'No workloads match the filter.' : 'No active workloads detected.') : undefined} />
+			{#if !readingInventory && !inventoryError && visibleInventory.length}
+				<div class="table-panel">
+					<table>
+						<thead><tr><th>Workload</th><th>Type / state</th><th>Project</th><th>Ports</th></tr></thead>
+						<tbody>
+							{#each visibleInventory as item}
+								{@const registered = projects.find((entry) => entry.path === item.projectPath)}
+								<tr>
+									<td><strong>{item.name}</strong>{#if item.pid && item.kind !== 'process'}<div class="muted">PID {item.pid}</div>{/if}</td>
+									<td>{runtimeLabel(item.kind)} <span class="muted">· {item.status}</span></td>
+									<td>
+										{#if registered}<button type="button" class="project-text-link" onclick={() => open(registered)}>{registered.name}</button>
+										{:else}{item.projectPath || item.stack || '—'}{/if}
+									</td>
+									<td class="mono">{item.ports?.join(', ') || '—'}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</section>
+	{:else}
+		<section aria-labelledby="discovery-heading">
+			<div class="section-heading"><div><h2 id="discovery-heading">Discovered projects</h2><p class="muted">Import existing folders from the configured workspace.</p></div></div>
 			<State loading={scanning} error={discoveryError} empty={!unregistered?.length ? 'No unregistered projects were found.' : undefined} retry={scan} />
 			{#if !scanning && !discoveryError && unregistered?.length}
 				<ul class="panel discovery-list">
@@ -223,6 +330,8 @@
 		</section>
 	{/if}
 {/if}
+
+{#if drafting}<ProjectDraft open={drafting} onclose={() => drafting = false} oncreated={projectCreated} />{/if}
 
 <Dialog open={dialog} title="Add project" onclose={() => { dialog = false; }} locked={busy}>
 	<form class="form" onsubmit={(event) => { event.preventDefault(); void create(); }}>

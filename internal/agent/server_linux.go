@@ -290,6 +290,8 @@ func (s server) handle(ctx context.Context, conn *net.UnixConn) {
 		return
 	case "services":
 		result.Services, err = s.discover(ctx)
+	case "inventory":
+		result.Inventory, err = s.inventory(ctx)
 	case "change":
 		err = s.systemd.Change(ctx, req.Unit, req.Action)
 	case "inspect-service":
@@ -325,7 +327,7 @@ func validRequest(req request) bool {
 		return false
 	}
 	switch req.Op {
-	case "services":
+	case "services", "inventory":
 		return req.Unit == "" && req.Action == "" && req.Path == ""
 	case "change":
 		return unitName.MatchString(req.Unit) && validServiceAction(req.Action) && req.Path == ""

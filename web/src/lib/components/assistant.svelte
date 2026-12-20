@@ -5,6 +5,7 @@
 	import { readTurn } from '../assistant-stream';
 	import Button from './ui/button.svelte';
 	import State from './state.svelte';
+	import CodexUsage from './codex-usage.svelte';
 
 	let { open, draft = $bindable(), status, aiError, checkingAI, refresh, onconnected, onclose }: {
 		open: boolean;
@@ -26,6 +27,7 @@
 	let stopping = $state(false);
 	let connecting = $state(false);
 	let personalAction = $state<'start' | 'cancel'>();
+	let showUsage = $state(false);
 	let announcedConnection = false;
 	let failed = $state('');
 	let notice = $state('');
@@ -194,6 +196,12 @@
 			<Button class="push icon-button" variant="ghost" aria-label="Close assistant" onclick={onclose}><X size={18} /></Button>
 		</div>
 
+		{#if status?.connected && status.accountType === 'chatgpt'}
+			<details class="assistant-usage" bind:open={showUsage}>
+				<summary>Codex usage limits</summary>
+				{#if showUsage}<CodexUsage accountType={status.accountType} compact />{/if}
+			</details>
+		{/if}
 		{#if (checkingAI && !status) || aiError}
 			<div class="assistant-body"><State loading={checkingAI} error={aiError} retry={refresh} /></div>
 		{:else if !status?.connected}

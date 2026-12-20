@@ -1,5 +1,43 @@
 # Verification and progress
 
+## Bug fixes: agent capability, inventory, compose runtime and UI AI state · 2026-12-20
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web run check` and `npm --prefix web run build` | Passed on macOS ARM64 with 0 Svelte diagnostics. |
+| `npm --prefix web run test` | All 11 tests passed outside the command sandbox, including the updated check verifying Projects updates `Create with AI` to `Connect AI` when AI disconnects. Inside the sandbox, the 9 Chrome loopback tests failed with `net::ERR_ACCESS_DENIED`. |
+| `go test -count=1 -tags frontend ./...` and `go vet -tags frontend ./...` | Passed on macOS ARM64 outside the sandbox (required for `internal/monitoring` and `internal/ssl` loopback binds). Includes `TestDetectRuntimeDistinguishesComposeAndStack` and `TestComposeProjectsRejectManagedWorkloads`. |
+| `GOOS=linux GOARCH=arm64 go vet -tags frontend ./...`, `GOOS=linux GOARCH=arm64 go build -tags frontend -o /tmp/oppsai-local/linux-test-oppsai ./cmd/oppsai`, `GOOS=linux GOARCH=arm64 go build -o /tmp/oppsai-local/linux-test-agent ./cmd/oppsai-agent`, and `GOOS=linux GOARCH=arm64 go test -c` on `internal/agent` and `internal/projects` | Cross-compiled cleanly on macOS ARM64 (Go reported the read-only module stat cache). Linux-only test binaries were compiled but not executed on macOS. |
+| `bash tests/installer-verification.sh` | Passed inside the sandbox. |
+
+Systemd unit capability (`CAP_SYS_PTRACE` in `oppsai-agent.service`) and Linux inventory deduplication were verified by cross-compilation and unit tests on macOS; live execution under systemd on Linux was not run in this check. No release status change was performed.
+
+## Dashboard, Codex limits and project stacks · 2026-12-14
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web ci --offline --cache /private/tmp/oppsai-track-b-npm` | Installed locked dependencies. npm reported the optional `fsevents` install-script advisory. |
+| `npm --prefix web run check`, `npm --prefix web run build` | Passed on macOS ARM64 with no Svelte diagnostics. |
+| `npm --prefix web test` | All 11 tests passed with Chrome and the loopback fixture outside the command sandbox. The new mobile test covers limit rendering, inventory filtering and explicit save after AI draft review. Chrome aborted inside the sandbox. |
+| `GOCACHE=/private/tmp/oppsai-personal-go-build go test -tags frontend ./...` and `go vet -tags frontend ./...` | Passed on macOS with loopback access. The sandbox denied the existing monitoring test's loopback bind and writes to the default Go cache. The Codex usage RPC test covers multiple buckets, a zero-used window and switching to an API key. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./...` and `GOOS=linux GOARCH=arm64 go vet -tags frontend ./...` | Passed using the writable Go build cache. Go reported a read-only module metadata cache. |
+| ARM64 Linux test binaries for `internal/projects`, `internal/agent`, and `internal/deployment` | Passed in the disposable Track D Lima VM. Checks include staged registration, duplicate-path protection, Linux TCP listener parsing and Docker metadata parsing. |
+| Disposable Lima workload-worker smoke with Podman 5.4.2 | A synthetic HTTP app reached its companion over the pod network and returned the expected response over the published loopback port. Both running containers were attributed to the project. Verified logs, stop, start, restart, a second deploy, rollback and preservation of the active release when a candidate companion exited. |
+
+The Codex usage UI and RPC were verified with test responses. A live ChatGPT-account limit read and real Codex-generated source were outside the test run. The VM exercised the workload worker with a synthetic project. No VPS rollout or release status change was performed.
+
+## Local Docker setup on Mac · 2026-12-14
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web ci --offline --cache /private/tmp/oppsai-track-b-npm`, `npm --prefix web run check`, `npm --prefix web run build` | Passed on macOS ARM64. Svelte reported zero diagnostics. npm reported an advisory for the optional `fsevents` install script. |
+| `GOCACHE=/private/tmp/oppsai-personal-go-build bash tests/package-fixture.sh /private/tmp/oppsai-docker-fixture-6091f86 arm64` | Built the embedded dashboard and agent and signed the local fixture. The Go module stat cache was read-only. OpenSSL and SHA-256 checks passed. |
+| `docker --context desktop-linux build -t oppsai-local-systemd:ubuntu24.04 dist/docker-local` | Built the Ubuntu 24.04 ARM64 demo image. The `oppsai-local` container booted systemd with private cgroups and without Mac filesystem or Docker socket mounts. It uses `--privileged` and publishes `127.0.0.1:18088`. |
+| `OPPSAI_RELEASE_DIR=$PWD bash install.sh --verify-only v0.1.0-alpha linux_arm64` inside the container | The staged installer verified the signed fixture. The interactive install and dashboard administrator setup require the operator's terminal. |
+| `codex --version`, `bwrap`, and an App Server stdio `initialize` request as an unprivileged container user | The verified Codex 0.172.0 ARM64 release ran, bubblewrap created a user namespace, and App Server returned an initialization result. Live account sign-in and inference remain pending. |
+
+The container has a staged demo systemd unit for a manual recovery exercise. This run did not verify dashboard sign-in, recovery, or optional Podman and Caddy integrations in Docker. Container state stays in Docker's writable layer. The setup does not change release status.
+
 ## Main integration · 2026-12-14
 
 - Integrated Track C Linux management, Track D project workloads and domains, Track E diagnostics and recovery, Track F release hardening, and the ChatGPT device-code flow with Track B. The one-off AMD64 verification workflow and its signed binary fixture remain on the acceptance branch.

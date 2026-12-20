@@ -1,10 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Activity, Cpu, Database, HardDrive, Network, RefreshCw, Server } from '@lucide/svelte';
+	import { Activity, Cpu, Database, HardDrive, Network, RefreshCw, Server, Boxes, Folder, TerminalSquare, CircleAlert, ArrowUpRight } from '@lucide/svelte';
 	import { api, errorMessage, formatBytes, websocket, type Overview } from '../api';
 	import State from './state.svelte';
 	import Button from './ui/button.svelte';
 
+	const features = [
+		{ page: 'projects', label: 'Projects', detail: 'Discover workloads and deploy releases', icon: Boxes },
+		{ page: 'services', label: 'Services', detail: 'Inspect services and view logs', icon: Activity },
+		{ page: 'files', label: 'Files', detail: 'Browse and edit workspace files', icon: Folder },
+		{ page: 'terminal', label: 'Terminal', detail: 'Open a shell in the workspace', icon: TerminalSquare },
+		{ page: 'incidents', label: 'Incidents', detail: 'Review alerts and recovery status', icon: CircleAlert }
+	];
 	let overview = $state<Overview>();
 	let loading = $state(true);
 	let error = $state('');
@@ -158,3 +165,16 @@
 {:else}
 	<State {loading} {error} retry={load} />
 {/if}
+
+<section class="section" aria-labelledby="feature-heading">
+	<div class="section-heading"><h2 id="feature-heading">Dashboard tools</h2></div>
+	<ul class="feature-grid">
+		{#each features as feature (feature.page)}
+			<li><a class="panel feature-link" href={'#' + feature.page}>
+				<span class="project-card-icon"><feature.icon size={17} /></span>
+				<span><strong>{feature.label}</strong><small>{feature.detail}</small></span>
+				<ArrowUpRight class="feature-arrow" size={15} />
+			</a></li>
+		{/each}
+	</ul>
+</section>

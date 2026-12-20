@@ -117,7 +117,7 @@ func (h Handler) configuration(w http.ResponseWriter, r *http.Request) {
 	if !api.Decode(w, r, &config) {
 		return
 	}
-	if runtime == "static" || !config.Valid() {
+	if runtime == "static" || runtime == "compose" || !config.Valid() {
 		workloadError(w, platform.ErrWorkloadInvalid)
 		return
 	}
@@ -151,7 +151,7 @@ func (h Handler) environment(w http.ResponseWriter, r *http.Request) {
 		if !api.Decode(w, r, &input) {
 			return
 		}
-		if runtime == "static" || !platform.ValidEnvironment(input.Set) || len(input.Remove) > 48 {
+		if runtime == "static" || runtime == "compose" || !platform.ValidEnvironment(input.Set) || len(input.Remove) > 48 {
 			workloadError(w, platform.ErrWorkloadInvalid)
 			return
 		}
@@ -215,6 +215,10 @@ func (h Handler) updateEnvironment(ctx context.Context, id string, set map[strin
 }
 
 func (h Handler) workload(w http.ResponseWriter, r *http.Request, id, folder, runtime, action string) {
+	if runtime == "compose" {
+		workloadError(w, platform.ErrWorkloadInvalid)
+		return
+	}
 	if h.Workloads == nil {
 		api.Error(w, http.StatusServiceUnavailable, "managed workloads require a configured Linux agent and rootless Podman")
 		return

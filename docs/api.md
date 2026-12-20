@@ -24,14 +24,18 @@ Module `github.com/AnisShreyan/OppsAi`. All API paths start with `/api`. Except 
 | GET /api/services/{name}/logs | `{logs:string}` |
 | POST /api/services/{name}/actions | `{action}`; start, stop, restart, enable, disable |
 | GET /api/projects | Array of `{id,name,path,runtime,createdAt}` |
-| GET /api/projects/capabilities | `{empty,import,clone,deploy,domains}` |
-| GET /api/projects/discover | Array of `{name,path,runtime}` |
+| GET /api/projects/capabilities | `{empty,import,clone,deploy,domains,workloads,ai}` |
+| GET /api/projects/discover | Array of `{name,path,runtime}` for workspace directories |
+| GET /api/projects/inventory | Running workload array of `{name,kind,status,pid?,projectPath?,stack?,ports?}`. Workspace paths are relative. |
+| POST /api/projects/draft | `{kind,brief}` → `{files:[{path,content}]}`. Kind is `static`, `container`, `stack`, or `compose`. |
+| POST /api/projects/draft/save | `{name,path,kind,files:[{path,content}]}` → 201 project object |
 | POST /api/projects | `{name,path,method,repository}`; empty, import, clone |
 | GET /api/projects/{id} | Project object |
 | GET /api/incidents | Array of `{id,title,severity,status,summary,firstSeen,lastSeen,service?}` |
 | POST /api/incidents/{id}/recovery | `{diagnose?: boolean}` → `{id,incidentId,service,action,observedStatus,evidence,risk,expiresAt,diagnosis?}` for a restart. An AI recommendation of `observe` has no `id` or `expiresAt`. An empty object requests the manual plan. |
 | POST /api/incidents/{id}/recovery/{planId}/approve | `{confirmed:true}` → `{status:"verified",service,observedStatus,verifiedAt}` after observed recovery |
 | GET /api/ai/status | `{available,connected,inferenceVerified,personalAccountAvailable,accountType?,pendingLogin?,loginError?,reason?}` |
+| GET /api/ai/usage | ChatGPT buckets `[{limitId,limitName?,primary?,secondary?}]`. Windows have `usedPercent`, `windowDurationMins`, and `resetsAt` in Unix seconds, where available. 409 for an ineligible account or when the provider is busy. |
 | POST /api/ai/personal/start | 200 with `{verificationUrl,userCode}` |
 | POST /api/ai/personal/cancel | 204 |
 | POST /api/ai/connect | `{apiKey}` → 204 |
@@ -42,6 +46,10 @@ Module `github.com/AnisShreyan/OppsAi`. All API paths start with `/api`. Except 
 Linux file paths are relative to the configured workspace root. Track C handlers are mounted under the authenticated /api group. The model receives bounded diagnostic observations and an aggregate metrics tool. Agent and terminal operations remain in the application and management agent. Unsupported routes can return 501 with a specific reason and the frontend must leave unsupported mutations disabled.
 
 The assistant uses one account per OppsAi instance. `accountType` is `chatgpt` or `apiKey` when connected. `inferenceVerified` is true once the active connection completes an inference turn. `personalAccountAvailable` indicates local runtime availability. OpenAI enforces account eligibility and device-code authorization. While authorization is pending, `pendingLogin` contains the verification URL and one-time code from the start response. It expires after at most 15 minutes. If sign-in fails, `loginError` carries a user-facing message. Starting another login or connecting an API key replaces the current assistant connection. Disconnect signs out and clears the stored ChatGPT credentials.
+
+The live inventory reports active systemd units, running Docker containers from the trusted host socket, managed Podman containers with project labels, processes observed in the workspace or attached to a TCP listener, and TCP listeners the agent can see. Process and container visibility depends on the host and available engines. An unknown listener can expose a port without enough metadata to infer an application name or HTTP route.
+
+Project generation returns bounded text files for review. Saving publishes a new workspace directory and registers it atomically where possible. A directory conflict preserves its current contents. Source is reviewed and saved separately from deployment. Static projects use snapshot publishing, containers and stacks use the managed workload adapter, and exported Compose files are workspace source.
 
 ## Runtime configuration
 
@@ -60,7 +68,7 @@ Static projects keep the snapshot contract above. For other projects, the dashbo
 | Endpoint | Input or response |
 | --- | --- |
 | GET /api/projects/{id}/configuration | `{runtime,port,healthPath}`; derives defaults from the registered runtime until saved |
-| PUT /api/projects/{id}/configuration | Same fields. Runtime is `node`, `go`, `python`, or `docker`. Port is 1024–65535 inside the container. The health path must be a plain absolute path. |
+| PUT /api/projects/{id}/configuration | Same fields. Runtime is `node`, `go`, `python`, `docker`, or `stack`. Port is 1024–65535 inside the container. The health path must be a plain absolute path. |
 | GET /api/projects/{id}/environment | `{names: string[]}` |
 | PATCH /api/projects/{id}/environment | `{set?: Record<string,string>,remove?: string[]}` → `{names: string[]}`. Applies to the next build and activation. `PORT` is assigned by OppsAi. |
 | GET /api/projects/{id}/deployment | Managed release `{active,previous,running,verified,port?}`. The host port is ephemeral and published on IPv4 loopback. |
@@ -69,6 +77,12 @@ Static projects keep the snapshot contract above. For other projects, the dashbo
 | GET /api/projects/{id}/deployment/logs | `{logs:string}` with bounded latest build and active application output |
 
 The mutation request remains open while working. One project can mutate at a time. A managed deployment verifies an HTTP 2xx response without redirects before activating its candidate. Rollback starts and verifies the retained container, including its original runtime environment. Canceling an in-flight request aborts work before activation when the commit has not occurred. An accepted cancellation can take time to clean up.
+
+### Multi-service stacks
+
+A stack uses a root `Dockerfile` for the HTTP app and an `oppsai-stack.json` manifest such as `{"services":["worker","cache"]}`. List one to three companion names. Each companion builds from its own `services/<name>/Dockerfile` and directory. Containers share localhost within a rootless Podman pod. The primary HTTP port is the only published port, and project environment variables apply to the primary container. Use distinct ports and make the application health handler reflect readiness of any required dependencies.
+
+A release activates after the listed containers are running and the HTTP check passes. Deployment, stop, start, restart and rollback operate on the pod. The stack adapter uses per-release ephemeral container storage and has no persistent-volume lifecycle. Compose source can be exported by the generator for use with a separate Compose runtime.
 
 ## Managed project domains
 

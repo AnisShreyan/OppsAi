@@ -217,7 +217,7 @@ test('reports live-metrics disconnection and exchanges binary terminal data afte
 	await metrics.close({ code: 1001 });
 	await visible(page.getByText('Live updates disconnected', { exact: true }));
 	await button(page, 'Open navigation').click();
-	await page.getByRole('link', { name: 'Terminal' }).click();
+	await page.getByRole('navigation', { name: 'Dashboard navigation' }).getByRole('link', { name: 'Terminal' }).click();
 	await visible(page.getByText('Linux terminal is unavailable', { exact: true }));
 	await button(page, 'Reconnect').click();
 	await visible(page.getByText('Connected', { exact: true }));
@@ -408,4 +408,54 @@ test('configures a managed workload, cancels deployment, and verifies a project 
 	await button(page, 'Check status').click();
 	assert.equal(await page.getByRole('link', { name: domain.host }).getAttribute('href'), 'https://' + domain.host);
 	assert.equal(requests.find(({ key }) => key === 'POST /api/projects/p2/deployment/cancel').csrf, session.csrf);
+});
+
+test('finds a live project service and requires source review before saving an AI-generated stack', async (t) => {
+	let aiConnected = true;
+	const files = [
+		{ path: 'Dockerfile', content: 'FROM scratch\n' },
+		{ path: 'oppsai-stack.json', content: '{"services":["worker"]}' },
+		{ path: 'services/worker/Dockerfile', content: 'FROM scratch\n' }
+	];
+	const { page, requests } = await dashboard(t, {
+		'GET /api/ai/status': () => json({ ...disconnected, connected: aiConnected, ...(aiConnected ? { accountType: 'chatgpt' } : {}) }),
+		'POST /api/ai/disconnect': () => { aiConnected = false; return empty; },
+		'GET /api/ai/usage': () => json([{ limitId: 'codex', primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 1797242400 } }]),
+		'GET /api/projects': () => json([]),
+		'GET /api/projects/discover': () => json([]),
+		'GET /api/projects/inventory': () => json([{ name: 'worker', kind: 'docker', status: 'running', stack: 'demo', ports: ['127.0.0.1:9000'] }]),
+		'GET /api/projects/capabilities': () => json({ ai: true, empty: true, workloads: true }),
+		'POST /api/projects/draft': () => json({ files }),
+		'POST /api/projects/draft/save': () => json({ id: 'stack', name: 'Demo stack', path: 'demo', runtime: 'stack', createdAt: stamp })
+	}, { viewport: { width: 390, height: 844 } });
+
+	await page.goto(origin + '/#settings');
+	await visible(page.getByText('0% used', { exact: true }));
+	await visible(page.getByRole('progressbar', { name: 'codex 5-hour window' }));
+	await page.goto(origin + '/#projects');
+	await page.getByRole('button', { name: /Running on VPS/ }).click();
+	await visible(page.getByRole('cell', { name: '127.0.0.1:9000' }));
+	await page.getByLabel('Filter workloads').fill('missing');
+	await visible(page.getByText('No workloads match the filter.', { exact: true }));
+	await button(page, 'Create with AI').click();
+	await page.getByLabel('Project type').selectOption('stack');
+	await page.getByLabel('What should the project do?').fill('Create a web app with a background worker.');
+	await button(page, 'Generate draft').click();
+	await visible(heading(page, 'Review project files'));
+	assert.equal(await page.getByRole('textbox', { name: 'Dockerfile', exact: true }).inputValue(), files[0].content);
+	assert.equal(requests.some(({ key }) => key === 'POST /api/projects/draft/save'), false);
+	await page.getByLabel('Project name').fill('Demo stack');
+	await page.getByLabel('Project directory').fill('demo');
+	await button(page, 'Save project').click();
+	await visible(heading(page, 'Demo stack'));
+	await visible(button(page, 'Deployment'));
+	const saved = requests.find(({ key }) => key === 'POST /api/projects/draft/save');
+	assert.equal(saved.csrf, session.csrf);
+	assert.deepEqual(JSON.parse(saved.body).files, files);
+	assert.equal(requests.some(({ key }) => key === 'POST /api/projects/stack/deployment'), false);
+	await page.evaluate(() => { location.hash = '#settings'; });
+	await button(page, 'Disconnect').click();
+	await visible(button(page, 'Connect'));
+	await page.evaluate(() => { location.hash = '#projects'; });
+	await visible(button(page, 'Connect AI'));
 });

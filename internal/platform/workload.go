@@ -29,7 +29,7 @@ type WorkloadConfig struct {
 
 func (c WorkloadConfig) Valid() bool {
 	switch c.Runtime {
-	case "node", "go", "python", "docker":
+	case "node", "go", "python", "docker", "stack":
 	default:
 		return false
 	}
@@ -60,7 +60,7 @@ type WorkloadRequest struct {
 }
 
 func (r WorkloadRequest) Valid() bool {
-	if r.Action == "capabilities" {
+	if r.Action == "capabilities" || r.Action == "inventory" {
 		return r.ID == "" && r.Folder == "" && r.Config == nil && len(r.Environment) == 0
 	}
 	if !workloadID.MatchString(r.ID) {
@@ -77,12 +77,13 @@ func (r WorkloadRequest) Valid() bool {
 }
 
 type WorkloadResult struct {
-	Active   string `json:"active"`
-	Previous string `json:"previous"`
-	Running  bool   `json:"running"`
-	Verified bool   `json:"verified"`
-	Port     int    `json:"port,omitempty"`
-	Logs     string `json:"logs,omitempty"`
+	Active    string          `json:"active"`
+	Previous  string          `json:"previous"`
+	Running   bool            `json:"running"`
+	Verified  bool            `json:"verified"`
+	Port      int             `json:"port,omitempty"`
+	Logs      string          `json:"logs,omitempty"`
+	Inventory []InventoryItem `json:"inventory,omitempty"`
 }
 
 type WorkloadManager interface {

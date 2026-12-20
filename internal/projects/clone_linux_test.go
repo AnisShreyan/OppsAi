@@ -140,3 +140,42 @@ func TestPublicHTTPSCloneIntegration(t *testing.T) {
 		t.Fatalf("expected duplicate project path to be rejected: %v", err)
 	}
 }
+
+func TestPublishDraftRegistersCompleteSource(t *testing.T) {
+	workspace := t.TempDir()
+	store, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	h := Handler{DB: store, Workspace: workspace}
+	ctx := context.Background()
+	files := []draftFile{
+		{Path: "Dockerfile", Content: "FROM scratch"},
+		{Path: "oppsai-stack.json", Content: `{"services":["worker"]}`},
+		{Path: "services/worker/Dockerfile", Content: "FROM scratch"},
+		{Path: "services/worker/src/config/app.txt", Content: "reviewed"},
+	}
+	project, err := h.publishDraft(ctx, "Stack test", "test-stack", "stack", files)
+	if err != nil || project.Runtime != "stack" {
+		t.Fatalf("publish draft: %+v, %v", project, err)
+	}
+	if count := h.Count(ctx); count == nil || *count != 1 {
+		t.Fatalf("project registration count: %v", count)
+	}
+	for _, file := range files {
+		path := filepath.Join(workspace, project.Path, file.Path)
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != file.Content {
+			t.Fatalf("read %s: %q, %v", file.Path, data, err)
+		}
+	}
+	if _, err := h.publishDraft(ctx, "Other", project.Path, "static", []draftFile{
+		{Path: "index.html", Content: "replacement"},
+	}); !errors.Is(err, pathConflict) {
+		t.Fatalf("expected draft conflict: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, project.Path, "index.html")); !os.IsNotExist(err) {
+		t.Fatalf("conflicting draft modified project: %v", err)
+	}
+}

@@ -74,6 +74,9 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		Binary: ai.ResolveBinary(cfg.CodexBinary), Directory: filepath.Join(stateDir, "codex-work"),
 		AuthDir: filepath.Join(stateDir, "codex-home"), Tools: mcp.Summary{Snapshot: monitor.Snapshot},
 	}
+	projectHandler.Inventory = client.Inventory
+	projectHandler.Generate = provider.ProjectDraft
+	projectHandler.AIConnected = provider.Connected
 	recoveryHandler.SetDiagnosis(provider.Structured)
 	assistant := ai.Handler{Provider: provider, Audit: auditStore}
 	ctx, stop := context.WithCancel(context.Background())

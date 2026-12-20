@@ -59,12 +59,13 @@ type request struct {
 }
 
 type response struct {
-	Error    string                      `json:"error,omitempty"`
-	Services []platform.Service          `json:"services,omitempty"`
-	Logs     string                      `json:"logs,omitempty"`
-	Service  *platform.ServiceDiagnostic `json:"service,omitempty"`
-	Workload *WorkloadReply              `json:"workload,omitempty"`
-	Domain   *platform.DomainRoute       `json:"domain,omitempty"`
+	Error     string                      `json:"error,omitempty"`
+	Inventory []platform.InventoryItem    `json:"inventory,omitempty"`
+	Services  []platform.Service          `json:"services,omitempty"`
+	Logs      string                      `json:"logs,omitempty"`
+	Service   *platform.ServiceDiagnostic `json:"service,omitempty"`
+	Workload  *WorkloadReply              `json:"workload,omitempty"`
+	Domain    *platform.DomainRoute       `json:"domain,omitempty"`
 }
 
 func decodeMessage(message []byte, target any) error {
@@ -199,6 +200,11 @@ func (client *Client) exchange(ctx context.Context, req request, keepOpen bool) 
 func (client *Client) List(ctx context.Context) ([]platform.Service, error) {
 	reply, _, err := client.exchange(ctx, request{Op: "services"}, false)
 	return reply.Services, err
+}
+
+func (client *Client) Inventory(ctx context.Context) ([]platform.InventoryItem, error) {
+	reply, _, err := client.exchange(ctx, request{Op: "inventory"}, false)
+	return reply.Inventory, err
 }
 
 func (client *Client) Logs(ctx context.Context, unit string) (string, error) {

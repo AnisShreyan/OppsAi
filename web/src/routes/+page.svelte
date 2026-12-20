@@ -339,7 +339,7 @@
 				<div class="page-heading"><h1>{pageInfo.label}</h1></div>
 				{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 				{#if page === 'overview'}<Overview />
-				{:else if page === 'projects'}<Projects onassist={assist} ondirty={(dirty) => editorDirty = dirty} onleave={confirmLeavingEditor} />
+				{:else if page === 'projects'}<Projects ai={status} onassist={assist} ondirty={(dirty) => editorDirty = dirty} onleave={confirmLeavingEditor} />
 				{:else if page === 'terminal'}<Terminal />
 				{:else if page === 'files'}<Files onassist={assist} ondirty={(dirty) => editorDirty = dirty} />
 				{:else if page === 'services'}<Services onassist={assist} />

@@ -51,14 +51,16 @@ type workloadEngine struct {
 }
 
 type workloadRelease struct {
-	ID     string                  `json:"id"`
-	Config platform.WorkloadConfig `json:"configuration"`
+	ID       string                  `json:"id"`
+	Config   platform.WorkloadConfig `json:"configuration"`
+	Services []string                `json:"services,omitempty"`
 }
 
 type workloadState struct {
-	Active   *workloadRelease `json:"active"`
-	Previous *workloadRelease `json:"previous"`
-	Staging  string           `json:"staging,omitempty"`
+	Active          *workloadRelease `json:"active"`
+	Previous        *workloadRelease `json:"previous"`
+	Staging         string           `json:"staging,omitempty"`
+	StagingServices int              `json:"stagingServices,omitempty"`
 }
 
 type logTail []byte
@@ -143,8 +145,11 @@ func RunWorkload(ctx context.Context, workspace, root, socket, buildBus string, 
 	if info, err := os.Lstat(root); err != nil || !info.IsDir() || !privateDirectory(info) || !engine.available(ctx) {
 		return platform.WorkloadResult{}, os.ErrNotExist
 	}
-	if request.Action == "capabilities" {
+	switch request.Action {
+	case "capabilities":
 		return platform.WorkloadResult{}, nil
+	case "inventory":
+		return engine.inventory(ctx)
 	}
 	return engine.operate(ctx, request)
 }
@@ -184,19 +189,22 @@ func (e workloadEngine) operate(ctx context.Context, request platform.WorkloadRe
 	}
 	if current.Staging != "" {
 		e.stopBuild(ctx, current.Staging)
-		if err := e.remove(ctx, current.Staging); err != nil {
+		for index := range current.StagingServices {
+			e.stopBuild(ctx, serviceID(current.Staging, index))
+		}
+		if err := e.removeRelease(ctx, current.Staging, current.StagingServices); err != nil {
 			return result, err
 		}
-		current.Staging = ""
+		current.Staging, current.StagingServices = "", 0
 		if err := writeWorkloadState(stateFile, current); err != nil {
 			return result, err
 		}
 	}
 	// A process can exit between the state rename and stopping the old container.
 	if current.Previous != nil {
-		running, _ := e.running(ctx, current.Previous.ID)
+		running, _, _ := e.releaseRunning(ctx, current.Previous)
 		if running {
-			if _, err := e.podman(ctx, "stop", "--time=3", containerName(current.Previous.ID)); err != nil {
+			if err := e.stopRelease(ctx, current.Previous); err != nil {
 				return result, err
 			}
 		}
@@ -212,7 +220,7 @@ func (e workloadEngine) operate(ctx context.Context, request platform.WorkloadRe
 		previous := current.Previous
 		current, err = e.activate(ctx, stateFile, current, previous)
 		if err != nil {
-			e.stopCandidate(ctx, previous.ID)
+			e.stopCandidate(ctx, previous)
 		}
 	case "start", "stop", "restart":
 		if current.Active == nil {
@@ -256,7 +264,14 @@ func (e workloadEngine) deploy(ctx context.Context, request platform.WorkloadReq
 	}
 
 	candidate := workloadRelease{ID: rand.Text(), Config: *request.Config}
-	current.Staging = candidate.ID
+	if candidate.Config.Runtime == "stack" {
+		services, err := loadStackServices(stage)
+		if err != nil {
+			return current, err
+		}
+		candidate.Services = services
+	}
+	current.Staging, current.StagingServices = candidate.ID, len(candidate.Services)
 	if err := writeWorkloadState(stateFile, current); err != nil {
 		return current, err
 	}
@@ -267,13 +282,13 @@ func (e workloadEngine) deploy(ctx context.Context, request platform.WorkloadReq
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
 		defer cancel()
-		if e.remove(cleanup, candidate.ID) == nil {
-			current.Staging = ""
+		if e.removeRelease(cleanup, candidate.ID, len(candidate.Services)) == nil {
+			current.Staging, current.StagingServices = "", 0
 			_ = writeWorkloadState(stateFile, current)
 		}
 	}()
-	logs, err := e.build(ctx, candidate.ID, recipe, stage)
-	if err := errors.Join(err, os.WriteFile(filepath.Join(directory, "build.log"), []byte(logs), 0600)); err != nil {
+	buildLog, err := e.buildRelease(ctx, &candidate, recipe, stage)
+	if err := errors.Join(err, os.WriteFile(filepath.Join(directory, "build.log"), buildLog, 0600)); err != nil {
 		return current, err
 	}
 
@@ -287,12 +302,7 @@ func (e workloadEngine) deploy(ctx context.Context, request platform.WorkloadReq
 	if err := errors.Join(writeErr, env.Close()); err != nil {
 		return current, err
 	}
-	_, err = e.podman(ctx, "create", "--name", containerName(candidate.ID), "--pull=never",
-		"--publish", "127.0.0.1::"+strconv.Itoa(candidate.Config.Port), "--env-file", env.Name(),
-		"--cap-drop=all", "--security-opt=no-new-privileges", "--user=65532:65532",
-		"--pids-limit=128", "--memory=512m", "--cpus=1", "--no-healthcheck",
-		"--log-driver=k8s-file", "--log-opt=max-size=1m", imageName(candidate.ID))
-	if err != nil {
+	if err := e.createRelease(ctx, &candidate, request.Folder, env.Name()); err != nil {
 		return current, err
 	}
 	next, err := e.activate(ctx, stateFile, current, &candidate)
@@ -303,7 +313,7 @@ func (e workloadEngine) deploy(ctx context.Context, request platform.WorkloadReq
 	if current.Previous != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		_ = e.remove(cleanup, current.Previous.ID)
+		_ = e.removeRelease(cleanup, current.Previous.ID, len(current.Previous.Services))
 	}
 	return next, nil
 }
@@ -346,10 +356,10 @@ func (e workloadEngine) remove(ctx context.Context, id string) error {
 	return errors.Join(containerErr, imageErr)
 }
 
-func (e workloadEngine) stopCandidate(ctx context.Context, id string) {
+func (e workloadEngine) stopCandidate(ctx context.Context, release *workloadRelease) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
-	_, _ = e.podman(cleanup, "stop", "--ignore", "--time=3", containerName(id))
+	_ = e.stopRelease(cleanup, release)
 }
 
 func (e workloadEngine) activate(ctx context.Context, file string, current workloadState, target *workloadRelease) (workloadState, error) {
@@ -364,35 +374,44 @@ func (e workloadEngine) activate(ctx context.Context, file string, current workl
 		return current, err
 	}
 	if current.Active != nil {
-		e.stopCandidate(ctx, current.Active.ID)
+		e.stopCandidate(ctx, current.Active)
 	}
 	return next, nil
 }
 
 func (e workloadEngine) lifecycle(ctx context.Context, release *workloadRelease, action string) error {
-	name := containerName(release.ID)
 	if action == "stop" || action == "restart" {
-		running, err := e.running(ctx, release.ID)
+		running, _, err := e.releaseRunning(ctx, release)
 		if err != nil {
 			return err
 		}
 		if running {
-			if _, err := e.podman(ctx, "stop", "--time=3", name); err != nil {
+			if err := e.stopRelease(ctx, release); err != nil {
 				return err
 			}
 		}
 		if action == "stop" {
-			running, err = e.running(ctx, release.ID)
+			running, _, err = e.releaseRunning(ctx, release)
 			if running && err == nil {
 				return platform.ErrWorkloadState
 			}
 			return err
 		}
 	}
-	if _, err := e.podman(ctx, "start", name); err != nil {
+	args := []string{"start", containerName(release.ID)}
+	if len(release.Services) > 0 {
+		args = []string{"pod", "start", podName(release.ID)}
+	}
+	if _, err := e.podman(ctx, args...); err != nil {
+		if len(release.Services) > 0 {
+			e.stopCandidate(ctx, release)
+		}
 		return err
 	}
 	if !e.waitHealthy(ctx, release) {
+		if len(release.Services) > 0 {
+			e.stopCandidate(ctx, release)
+		}
 		return platform.ErrWorkloadHealth
 	}
 	return nil
@@ -423,11 +442,12 @@ func (e workloadEngine) status(ctx context.Context, current workloadState, verif
 	}
 	result.Active = current.Active.ID
 	var err error
-	result.Running, err = e.running(ctx, current.Active.ID)
+	var ready bool
+	result.Running, ready, err = e.releaseRunning(ctx, current.Active)
 	if err != nil {
 		return result, err
 	}
-	if result.Running {
+	if ready {
 		result.Port = e.port(ctx, current.Active)
 		result.Verified = verify && checkWorkload(ctx, result.Port, current.Active.Config.HealthPath)
 	}
@@ -435,7 +455,15 @@ func (e workloadEngine) status(ctx context.Context, current workloadState, verif
 }
 
 func (e workloadEngine) port(ctx context.Context, release *workloadRelease) int {
-	out, err := e.podman(ctx, "port", containerName(release.ID), strconv.Itoa(release.Config.Port)+"/tcp")
+	name := containerName(release.ID)
+	if len(release.Services) > 0 {
+		raw, err := e.podman(ctx, "pod", "inspect", "--format", "{{.InfraContainerID}}", podName(release.ID))
+		name = strings.TrimSpace(raw)
+		if err != nil || !containerIDPattern.MatchString(name) {
+			return 0
+		}
+	}
+	out, err := e.podman(ctx, "port", name, strconv.Itoa(release.Config.Port)+"/tcp")
 	host, service, parseErr := net.SplitHostPort(strings.TrimSpace(out))
 	port, numberErr := strconv.Atoi(service)
 	if err != nil || parseErr != nil || numberErr != nil || host != "127.0.0.1" || port < 1024 || port > 65535 {
@@ -450,7 +478,7 @@ func (e workloadEngine) waitHealthy(parent context.Context, release *workloadRel
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if running, _ := e.running(ctx, release.ID); running && checkWorkload(ctx, e.port(ctx, release), release.Config.HealthPath) {
+		if _, ready, _ := e.releaseRunning(ctx, release); ready && checkWorkload(ctx, e.port(ctx, release), release.Config.HealthPath) {
 			return true
 		}
 		select {
@@ -497,6 +525,13 @@ func (e workloadEngine) logs(ctx context.Context, directory string, current work
 			return platform.WorkloadResult{}, err
 		}
 		_, _ = logs.Write([]byte("\nActive release\n" + output))
+		for index, service := range current.Active.Services {
+			output, err := e.podman(ctx, "logs", "--tail=50", containerName(serviceID(current.Active.ID, index)))
+			if err != nil {
+				output = "Logs unavailable"
+			}
+			_, _ = logs.Write([]byte("\n" + service + "\n" + output))
+		}
 	}
 	return platform.WorkloadResult{Logs: strings.ToValidUTF8(string(logs), "�")}, nil
 }
@@ -514,11 +549,15 @@ func readWorkloadState(path string) (workloadState, error) {
 		return state, err
 	}
 	for _, release := range []*workloadRelease{state.Active, state.Previous} {
-		if release != nil && (!releasePattern.MatchString(release.ID) || !release.Config.Valid()) {
+		if release != nil && (!releasePattern.MatchString(release.ID) || !release.Config.Valid() ||
+			release.Config.Runtime == "stack" && !platform.ValidStackServices(release.Services) ||
+			release.Config.Runtime != "stack" && len(release.Services) != 0) {
 			return state, platform.ErrWorkloadState
 		}
 	}
-	if state.Staging != "" && !releasePattern.MatchString(state.Staging) {
+	if state.Staging != "" && !releasePattern.MatchString(state.Staging) ||
+		state.StagingServices < 0 || state.StagingServices > platform.MaxStackServices ||
+		state.Staging == "" && state.StagingServices != 0 {
 		return state, platform.ErrWorkloadState
 	}
 	return state, nil

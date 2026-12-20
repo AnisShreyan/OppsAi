@@ -58,6 +58,9 @@ while IFS= read -r line; do
           printf '{"method":"account/login/completed","params":{"loginId":"old-login","success":false}}\n'
           printf '{"method":"account/login/completed","params":{"loginId":"login-id","success":true}}\n' ;;
       esac ;;
+    *'"method":"account/rateLimits/read"'*)
+      [ "$account" = '{"type":"chatgpt"}' ]
+      printf '{"id":%s,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":0}},"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1797242400},"secondary":{"usedPercent":35,"windowDurationMins":10080}},"codex-mini":{"limitName":"Mini","primary":{"usedPercent":12,"windowDurationMins":60}}}}}\n' "$id" ;;
     *'"method":"account/read"'*)
       printf '{"id":%s,"result":{"account":%s}}\n' "$id" "$account" ;;
     *'"method":"account/login/cancel"'*'"loginId":"login-id"'*)
@@ -341,4 +344,25 @@ func decodeBody[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 		t.Fatalf("response: %v (%s)", err, w.Body)
 	}
 	return result
+}
+
+func TestCodexUsageRPC(t *testing.T) {
+	c := mockCodex(t, "success")
+	ctx := context.Background()
+	if _, err := c.StartPersonalLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, c, func(s Status) bool { return s.Connected })
+	limits, err := c.usage(ctx)
+	if err != nil || len(limits) != 2 || limits[0].ID != "codex" ||
+		limits[0].Primary == nil || limits[0].Primary.UsedPercent == nil ||
+		*limits[0].Primary.UsedPercent != 0 || limits[0].Secondary == nil || limits[1].Name != "Mini" {
+		t.Fatalf("usage: %+v, %v", limits, err)
+	}
+	if err := c.Connect(ctx, "sk-test-key-in-memory"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.usage(ctx); err != errUsageAccount {
+		t.Fatalf("API key usage: %v", err)
+	}
 }

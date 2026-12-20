@@ -91,11 +91,15 @@ func Error(w http.ResponseWriter, status int, message string) {
 }
 
 func Decode(w http.ResponseWriter, r *http.Request, target any) bool {
+	return DecodeLimit(w, r, target, 32<<10)
+}
+
+func DecodeLimit(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
 	if contentType := r.Header.Get("Content-Type"); contentType != "application/json" && !strings.HasPrefix(contentType, "application/json;") {
 		Error(w, http.StatusUnsupportedMediaType, "expected application/json")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if err := d.Decode(target); err != nil || d.Decode(new(any)) != io.EOF {

@@ -4,6 +4,7 @@
 	import { api, errorMessage, formatDate, type AIStatus, type Audit, type Session, type SessionRecord, type Settings } from '../api';
 	import Button from './ui/button.svelte';
 	import State from './state.svelte';
+	import CodexUsage from './codex-usage.svelte';
 
 	let { session, onsession, onname, ai, aiError, checkingAI, refreshauth, onassist }: {
 		session: Session;
@@ -225,6 +226,7 @@
 			{:else if ai?.available}<Button onclick={() => onassist()} disabled={checkingAI && !ai.pendingLogin}>{ai.pendingLogin ? 'Continue sign-in' : 'Connect'}</Button>
 			{:else if !aiError}<Button onclick={refreshauth} disabled={checkingAI}>Check connection</Button>{/if}
 		</div>
+		{#if ai?.connected}<CodexUsage accountType={ai.accountType} />{/if}
 	</section>
 </div>
 

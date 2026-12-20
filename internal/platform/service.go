@@ -17,6 +17,13 @@ type Service struct {
 	Manageable bool   `json:"manageable"`
 }
 
+type InventoryItem struct {
+	Service
+	ProjectPath string   `json:"projectPath,omitempty"`
+	Stack       string   `json:"stack,omitempty"`
+	Ports       []string `json:"ports,omitempty"`
+}
+
 // ServiceDiagnostic is the bounded systemd state for one allowlisted unit.
 type ServiceDiagnostic struct {
 	Service

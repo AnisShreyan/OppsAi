@@ -23,6 +23,9 @@ export type Overview = {
 };
 export type Entry = { name: string; path: string; type: string; size: number; mode: string; modifiedAt: string; uid?: number; gid?: number };
 export type Service = { name: string; status: string; pid?: number; enabled?: boolean; kind: string; manageable: boolean };
+export type InventoryItem = Service & { projectPath?: string; stack?: string; ports?: string[] };
+export type CodexWindow = { usedPercent: number | null; windowDurationMins: number | null; resetsAt: number | null };
+export type CodexBucket = { limitId: string; limitName?: string; primary?: CodexWindow; secondary?: CodexWindow };
 export type ProjectSummary = { name: string; path: string; runtime: string };
 export type Project = ProjectSummary & { id: string | number; createdAt: string };
 export type Incident = { id: string; title: string; severity: string; status: string; summary: string; firstSeen: string; lastSeen: string; service?: string };
@@ -65,9 +68,9 @@ export async function request(path: string, init: RequestInit = {}) {
 	throw new APIError(response.status, typeof details?.error === 'string' ? details.error : 'Request failed (' + response.status + ')', details);
 }
 
-export async function api<T = void>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function api<T = void>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
 	const response = await request(path, {
-		method,
+		method, signal,
 		...(body === undefined ? {} : {
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(body)

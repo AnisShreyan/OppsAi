@@ -1,0 +1,163 @@
+package projects
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"path"
+	"regexp"
+	"runtime"
+	"strings"
+
+	"github.com/AnisShreyan/OppsAi/internal/api"
+	"github.com/AnisShreyan/OppsAi/internal/platform"
+)
+
+const maxDraftContent = 96 << 10
+
+var draftPathPart = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,100}$`)
+
+type draftFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type draft struct {
+	Files []draftFile `json:"files"`
+}
+
+func (h Handler) canDraft() bool {
+	return runtime.GOOS == "linux" && h.Generate != nil && h.AIConnected != nil && h.AIConnected()
+}
+
+func (h Handler) generateDraft(w http.ResponseWriter, r *http.Request) {
+	var input struct{ Brief, Kind string }
+	if !api.Decode(w, r, &input) {
+		return
+	}
+	brief := strings.TrimSpace(input.Brief)
+	if brief == "" || len(brief) > 8000 {
+		api.Error(w, http.StatusBadRequest, "describe the project in 1–8000 bytes")
+		return
+	}
+	requirement := map[string]string{
+		"static":    "Build a complete static site with a root index.html and browser-ready assets. Do not require a build step.",
+		"container": "Build a runnable web app or API with a root Dockerfile and all source files. Listen on 0.0.0.0:8080 by default, return HTTP 2xx on GET /, and support runtime UID/GID 65532. Use a single independently runnable container.",
+		"stack":     "Build a complete OppsAi managed stack. Include a root Dockerfile for the HTTP app and oppsai-stack.json in the form {\"services\":[\"worker\"]}. List 1–3 extra services with unique lowercase names. Each service needs its own Dockerfile and self-contained build context under services/<name>/. All containers run as UID/GID 65532 and share localhost. The main app listens on 0.0.0.0:8080; only its port is published. Allocate distinct ports. Services must tolerate startup ordering with bounded retries and use ephemeral data. Have GET / return HTTP 2xx only when required dependencies are ready. OppsAi passes runtime environment variables to the main app only. Include a README with the structure and setup steps.",
+		"compose":   "Build a multi-service app with a root compose.yaml and all application sources, recipes, configuration examples and README setup steps. Use named volumes, avoid host mounts and privileged settings, and use environment placeholders for secrets.",
+	}[input.Kind]
+	if requirement == "" {
+		api.Error(w, http.StatusBadRequest, "select a valid project type")
+		return
+	}
+	if !h.canDraft() {
+		api.Error(w, http.StatusServiceUnavailable, "connect the AI assistant to generate a project")
+		return
+	}
+	text := map[string]any{"type": "string"}
+	schema := map[string]any{
+		"type": "object", "required": []string{"files"}, "additionalProperties": false,
+		"properties": map[string]any{"files": map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"path", "content"}, "additionalProperties": false,
+			"properties": map[string]any{"path": text, "content": text},
+		}}},
+	}
+	result, err := h.Generate(r.Context(), requirement+" Return complete text files only, with relative paths. Keep the draft within 32 files and 96 KiB. Use placeholders for secrets. Project brief follows:\n"+brief, schema)
+	if err != nil {
+		h.Audit.Record(r, "project.draft", input.Kind, "failed")
+		api.Error(w, http.StatusBadGateway, "Codex could not generate a draft. Check the assistant connection and usage, then try again.")
+		return
+	}
+	decoder := json.NewDecoder(strings.NewReader(result))
+	decoder.DisallowUnknownFields()
+	var proposal draft
+	if decoder.Decode(&proposal) != nil || decoder.Decode(new(any)) != io.EOF || !validDraft(input.Kind, proposal.Files) {
+		api.Error(w, http.StatusUnprocessableEntity, "Codex returned an incomplete or invalid draft. Try a narrower brief or generate it again.")
+		return
+	}
+	h.Audit.Record(r, "project.draft", input.Kind, "success")
+	api.JSON(w, http.StatusOK, proposal)
+}
+
+func validDraft(kind string, files []draftFile) bool {
+	required := map[string]string{"static": "index.html", "container": "Dockerfile", "compose": "compose.yaml", "stack": platform.StackManifestName}[kind]
+	if required == "" || len(files) < 1 || len(files) > 32 {
+		return false
+	}
+	names := make(map[string]bool, len(files))
+	size := 0
+	hasRequired := false
+	content := make(map[string]string, len(files))
+	for _, file := range files {
+		key := strings.ToLower(file.Path)
+		if len(file.Path) > 240 || names[key] || strings.ContainsRune(file.Content, 0) {
+			return false
+		}
+		for part := range strings.SplitSeq(key, "/") {
+			if !draftPathPart.MatchString(part) || part == "." || part == ".." || part == ".git" || part == ".oppsai" {
+				return false
+			}
+		}
+		names[key] = true
+		content[file.Path] = file.Content
+		size += len(file.Path) + len(file.Content)
+		hasRequired = hasRequired || file.Path == required && strings.TrimSpace(file.Content) != ""
+	}
+	for name := range names {
+		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+			if names[parent] {
+				return false
+			}
+		}
+	}
+	if !hasRequired || size > maxDraftContent {
+		return false
+	}
+	if kind != "stack" {
+		return true
+	}
+	manifest, err := platform.ReadStackManifest(strings.NewReader(content[platform.StackManifestName]))
+	if err != nil || strings.TrimSpace(content["Dockerfile"]) == "" {
+		return false
+	}
+	for _, service := range manifest.Services {
+		if strings.TrimSpace(content["services/"+service+"/Dockerfile"]) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (h Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name, Path, Kind string
+		Files            []draftFile
+	}
+	if !api.DecodeLimit(w, r, &input, 640<<10) {
+		return
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if !validProjectIdentity(input.Name, input.Path) || !validDraft(input.Kind, input.Files) {
+		api.Error(w, http.StatusBadRequest, "check the project name, directory, and draft files")
+		return
+	}
+	project, err := h.publishDraft(r.Context(), input.Name, input.Path, input.Kind, input.Files)
+	switch {
+	case errors.Is(err, pathConflict):
+		api.Error(w, http.StatusConflict, err.Error())
+	case errors.Is(err, errUnregistered):
+		h.Audit.Record(r, "project.draft.save", input.Path, "unregistered")
+		api.Error(w, http.StatusConflict, "the files were saved but registration failed. Import the folder from workspace discovery.")
+	case err != nil:
+		h.Audit.Record(r, "project.draft.save", input.Path, "failed")
+		api.Error(w, http.StatusUnprocessableEntity, "could not save the project draft")
+	default:
+		h.Audit.Record(r, "project.draft.save", input.Path, "success")
+		api.JSON(w, http.StatusCreated, project)
+	}
+}
+
+// draftGenerator returns source data without writing to the workspace.
+type draftGenerator func(context.Context, string, map[string]any) (string, error)

@@ -125,7 +125,7 @@ func (h Handler) clone(requestContext context.Context, name, target, rawURL stri
 		return Project{}, err
 	}
 	runtime := detectRuntime(stageRoot)
-	return h.publishClone(ctx, name, target, runtime, workspace, private, stage, stageRoot)
+	return h.publishProject(ctx, name, target, runtime, workspace, private, stage, stageRoot)
 }
 
 func gitEnvironment(home, proxy string) []string {
@@ -360,7 +360,7 @@ func copyGitMetadata(ctx context.Context, dest *os.Root, gitDirectory string) er
 	})
 }
 
-func (h Handler) publishClone(ctx context.Context, name, target, runtime string, workspace, private *os.Root, stage string, stageRoot *os.Root) (Project, error) {
+func (h Handler) publishProject(ctx context.Context, name, target, runtime string, workspace, private *os.Root, stage string, stageRoot *os.Root) (Project, error) {
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Project{}, err

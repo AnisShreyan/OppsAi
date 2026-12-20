@@ -14,6 +14,7 @@ import (
 
 	"github.com/AnisShreyan/OppsAi/internal/api"
 	"github.com/AnisShreyan/OppsAi/internal/audit"
+	"github.com/AnisShreyan/OppsAi/internal/platform"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -38,14 +39,21 @@ type Handler struct {
 	WorkloadsAvailable func(context.Context) bool
 	DomainsAvailable   func(context.Context) bool
 	Audit              audit.Store
+	Generate           draftGenerator
+	AIConnected        func() bool
+	Inventory          func(context.Context) ([]platform.InventoryItem, error)
 }
 
 func (h Handler) Routes(router chi.Router) {
 	router.Get("/projects", h.list)
 	router.Get("/projects/discover", h.discover)
+	router.Get("/projects/inventory", h.inventory)
+	router.Post("/projects/draft", h.generateDraft)
+	router.Post("/projects/draft/save", h.saveDraft)
 	router.Get("/projects/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		api.JSON(w, http.StatusOK, map[string]bool{
 			"empty": true, "import": true, "clone": h.canClone(), "deploy": h.DeployEnabled,
+			"ai":        h.canDraft(),
 			"workloads": h.WorkloadsAvailable != nil && h.WorkloadsAvailable(r.Context()),
 			"domains":   h.DomainsAvailable != nil && h.DomainsAvailable(r.Context()),
 		})
@@ -145,7 +153,7 @@ func (h Handler) discover(w http.ResponseWriter, r *http.Request) {
 
 func detectRuntime(root *os.Root) string {
 	markers := []struct{ file, runtime string }{
-		{"compose.yaml", "docker"}, {"compose.yml", "docker"}, {"docker-compose.yml", "docker"}, {"docker-compose.yaml", "docker"}, {"Dockerfile", "docker"},
+		{platform.StackManifestName, "stack"}, {"compose.yaml", "compose"}, {"compose.yml", "compose"}, {"docker-compose.yml", "compose"}, {"docker-compose.yaml", "compose"}, {"Dockerfile", "docker"},
 		{"package.json", "node"}, {"go.mod", "go"}, {"pyproject.toml", "python"}, {"requirements.txt", "python"}, {"Pipfile", "python"}, {"app.py", "python"},
 		{"Cargo.toml", "rust"}, {"composer.json", "php"}, {"index.php", "php"}, {"index.html", "static"},
 	}
@@ -171,7 +179,7 @@ func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
-	if !projectPath.MatchString(input.Path) || input.Name == "" || len(input.Name) > 100 || strings.ContainsAny(input.Name, "\r\n\x00") {
+	if !validProjectIdentity(input.Name, input.Path) {
 		api.Error(w, http.StatusBadRequest, "enter a name and a single workspace folder name")
 		return
 	}
@@ -205,6 +213,10 @@ func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 		h.Audit.Record(r, "project."+input.Method, input.Path, "success")
 		api.JSON(w, http.StatusCreated, project)
 	}
+}
+
+func validProjectIdentity(name, path string) bool {
+	return projectPath.MatchString(path) && name != "" && len(name) <= 100 && !strings.ContainsAny(name, "\r\n\x00")
 }
 
 func (h Handler) add(ctx context.Context, name, path string, create bool) (Project, error) {

@@ -20,7 +20,11 @@ func (s server) discover(ctx context.Context) ([]platform.Service, error) {
 	var unitErr, processErr error
 	var group sync.WaitGroup
 	group.Go(func() { units, unitErr = s.systemd.List(ctx) })
-	group.Go(func() { containers = listContainers(ctx) })
+	group.Go(func() {
+		for _, container := range listContainers(ctx) {
+			containers = append(containers, container.Service)
+		}
+	})
 	group.Go(func() { processes, processErr = listProcesses(ctx) })
 	group.Wait()
 	if unitErr != nil && processErr != nil && len(containers) == 0 {
@@ -38,6 +42,10 @@ func listProcesses(ctx context.Context) ([]platform.Service, error) {
 }
 
 func parseProcesses(raw string) []platform.Service {
+	return parseProcessLimit(raw, 250)
+}
+
+func parseProcessLimit(raw string, limit int) []platform.Service {
 	result := make([]platform.Service, 0)
 	for line := range strings.SplitSeq(raw, "\n") {
 		fields := strings.Fields(line)
@@ -63,7 +71,7 @@ func parseProcesses(raw string) []platform.Service {
 			Name: strings.Join(fields[2:], " ") + " (" + fields[0] + ")",
 			PID:  pid, Kind: "process", Status: status,
 		})
-		if len(result) == 250 {
+		if limit > 0 && len(result) == limit {
 			break
 		}
 	}
@@ -72,14 +80,14 @@ func parseProcesses(raw string) []platform.Service {
 
 const dockerSocket = "/run/docker.sock"
 
-func listContainers(ctx context.Context) []platform.Service {
+func listContainers(ctx context.Context) []platform.InventoryItem {
 	socket, err := os.Lstat(dockerSocket)
 	if err != nil || socket.Mode()&os.ModeSocket == 0 || socket.Sys().(*syscall.Stat_t).Uid != 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	const template = "{{.ID}}\t{{.Names}}\t{{.State}}"
+	const template = `{{.ID}}{{"\t"}}{{.Names}}{{"\t"}}{{.State}}{{"\t"}}{{.Ports}}{{"\t"}}{{.Label "com.docker.compose.project"}}`
 	raw, err := command(ctx, "/usr/bin/docker", "--host", "unix://"+dockerSocket, "--config", "/run/oppsai-agent/docker-cli",
 		"container", "ls", "--all", "--no-trunc", "--last", "100", "--format", template)
 	if err != nil {
@@ -88,19 +96,28 @@ func listContainers(ctx context.Context) []platform.Service {
 	return parseContainers(raw)
 }
 
-func parseContainers(raw string) []platform.Service {
-	result := make([]platform.Service, 0)
+func parseContainers(raw string) []platform.InventoryItem {
+	result := make([]platform.InventoryItem, 0)
 	for line := range strings.SplitSeq(raw, "\n") {
 		fields := strings.Split(line, "\t")
-		if len(fields) != 3 || len(fields[0]) != 64 || fields[1] == "" || fields[2] == "" {
+		if (len(fields) != 3 && len(fields) != 5) || len(fields[0]) != 64 || fields[1] == "" || fields[2] == "" {
 			continue
 		}
 		if _, err := hex.DecodeString(fields[0]); err != nil {
 			continue
 		}
-		result = append(result, platform.Service{
-			Name: fields[1], Kind: "docker", Status: fields[2],
-		})
+		container := platform.InventoryItem{Service: platform.Service{Name: fields[1], Kind: "docker", Status: fields[2]}}
+		if len(fields) == 5 {
+			if len(fields[4]) <= 100 {
+				container.Stack = fields[4]
+			}
+			for port := range strings.SplitSeq(fields[3], ",") {
+				if port = strings.TrimSpace(port); port != "" && len(port) <= 128 && len(container.Ports) < 16 {
+					container.Ports = append(container.Ports, port)
+				}
+			}
+		}
+		result = append(result, container)
 		if len(result) == 100 {
 			break
 		}

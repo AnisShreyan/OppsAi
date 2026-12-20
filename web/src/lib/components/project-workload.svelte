@@ -136,8 +136,12 @@
 				<option value="go">Go</option>
 				<option value="python">Python</option>
 				<option value="docker">Dockerfile</option>
+				<option value="stack">Multi-service stack</option>
 			</select>
 		</label>
+		{#if configuration.runtime === 'stack'}
+			<p class="muted">Deploys the main app and companion services in one pod. Services share localhost and release data is ephemeral.</p>
+		{/if}
 		<label>Container port <input type="number" min="1024" max="65535" bind:value={configuration.port} required /></label>
 		<label>HTTP health path <input bind:value={configuration.healthPath} required /></label>
 		<Button type="submit" disabled={!!busy}>Save configuration</Button>
