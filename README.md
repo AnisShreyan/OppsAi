@@ -2,7 +2,7 @@
 
 OppsAi is a self-hosted Linux VPS management panel. The Go dashboard embeds a SvelteKit frontend and stores settings, sessions, projects, incidents, and audit events in SQLite. A separate agent handles restricted Linux operations over a Unix socket.
 
-**[Download v0.1.0-alpha for Linux AMD64 and ARM64 (35 MiB)](https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/downloads/oppsai_0.1.0-alpha_linux_test.tar.gz)** · [Installation guide](#install-oppsai)
+**[Download v0.1.0-alpha for Linux AMD64 and ARM64 (35 MiB)](https://raw.githubusercontent.com/AnisShreyan/OppsAi/a0ca7c6bd2d516c54e48c632c4fabf211f80f6f7/downloads/oppsai_0.1.0-alpha_linux_test.tar.gz)** · [Installation guide](#install-oppsai)
 
 This public preview is for disposable test VMs. The archive includes both architectures and requires no source build. The bundled README predates public distribution. Use the download instructions below. See the [release readiness report](docs/release-readiness.md), [compatibility matrix](docs/compatibility.md), and [security model](docs/security.md).
 
@@ -48,7 +48,7 @@ Connect with `ssh -t admin@your-vps`, replacing the destination with your VM log
 cd "$HOME" &&
   curl --disable --fail --show-error --location --proto '=https' --proto-redir '=https' \
     --output oppsai_0.1.0-alpha_linux_test.tar.gz \
-    https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/downloads/oppsai_0.1.0-alpha_linux_test.tar.gz
+    https://raw.githubusercontent.com/AnisShreyan/OppsAi/a0ca7c6bd2d516c54e48c632c4fabf211f80f6f7/downloads/oppsai_0.1.0-alpha_linux_test.tar.gz
 ```
 
 For an offline VM, download on your workstation and transfer with `scp oppsai_0.1.0-alpha_linux_test.tar.gz admin@your-vps:`.

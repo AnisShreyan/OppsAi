@@ -440,3 +440,4 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - GitHub Actions API reported CI success for 4f3aab6. Copied the previously verified dual-architecture archive unchanged into downloads/ and confirmed its recorded digest with `sha256sum -c -`. Added direct download, offline transfer and verification to README.md. The embedded guide is the original build snapshot.
 - Public test distribution only. No change to production readiness, signing or lifecycle evidence.
+- Verified the public commit-specific download with `curl -fsSL` piped to `sha256sum`. Its digest matches. Pinned both README URLs to a0ca7c6 because the branch URL returned HTTP 404 immediately after upload.
