@@ -1,0 +1,32 @@
+name: Publish v0.1.0-alpha preview
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/public-alpha.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'AnisShreyan/OppsAi' && github.event.before == 'f589fe257b5dcb4d031d959c19bc206096827e01'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify and attach the frozen alpha archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: AnisShreyan/OppsAi
+        run: |
+          set -euo pipefail
+          target=f589fe257b5dcb4d031d959c19bc206096827e01
+          file=oppsai_0.1.0-alpha_linux_test.tar.gz
+          digest=ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GH_REPO/$target/downloads/$file" -o "$file"
+          echo "$digest  $file" | sha256sum -c -
+          gh release create v0.1.0-alpha "$file" --target "$target" --prerelease \
+            --title 'OppsAi v0.1.0-alpha' \
+            --notes "Download **$file** for Ubuntu 24.04 or Debian 13 with systemd on AMD64 or ARM64. Includes the dashboard, management agent, installer and documentation. The automatic source archives are for developers.
+
+          **Disposable test VMs only.** This preview uses a one-use test key. Production signing and validation are pending.
+
+          [Full installation guide](https://github.com/$GH_REPO/blob/main/README.md#install-oppsai)
+
+          SHA-256: $digest"
