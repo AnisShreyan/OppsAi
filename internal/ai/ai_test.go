@@ -448,3 +448,43 @@ func TestProviderMessageRedactsCredentials(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestCodexAutoRecoversDeadProcessAndWorkDir(t *testing.T) {
+	c := mockCodex(t, "success")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.StartPersonalLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, c, func(s Status) bool { return s.Connected })
+
+	// Simulate leftover cache in codex-work and a crashed App Server process.
+	c.mu.Lock()
+	p := c.process
+	c.mu.Unlock()
+	p.stopAndWait()
+	if err := os.WriteFile(filepath.Join(c.Directory, "stale.tmp"), []byte("leftover"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if models, err := c.Models(ctx); err != nil || len(models) == 0 {
+		t.Fatalf("expected Models to auto-recover dead ChatGPT session: models=%+v err=%v", models, err)
+	}
+	p.stopAndWait()
+	c.mu.Lock()
+	c.process.stopAndWait()
+	c.mu.Unlock()
+
+	var final string
+	if err := c.Turn(ctx, "Recover and respond", "", func(e Event) error {
+		if e.Type == "delta" {
+			final += e.Text
+		}
+		return nil
+	}); err != nil || !strings.Contains(final, "Advisory response") {
+		t.Fatalf("expected Turn to auto-recover dead ChatGPT session: final=%q err=%v", final, err)
+	}
+	if _, err := os.Stat(filepath.Join(c.Directory, "stale.tmp")); !os.IsNotExist(err) {
+		t.Fatalf("expected stale workdir entry to be cleaned: %v", err)
+	}
+}

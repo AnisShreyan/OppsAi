@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/AnisShreyan/OppsAi/internal/ai"
 	"github.com/AnisShreyan/OppsAi/internal/api"
 	"github.com/AnisShreyan/OppsAi/internal/platform"
 )
@@ -67,7 +68,7 @@ func (h Handler) generateDraft(w http.ResponseWriter, r *http.Request) {
 	result, err := h.Generate(r.Context(), requirement+" Return complete text files only, with relative paths. Keep the draft within 32 files and 96 KiB. Use placeholders for secrets. Project brief follows:\n"+brief, schema)
 	if err != nil {
 		h.record(r, "project.draft", input.Kind, "failed")
-		api.Error(w, http.StatusBadGateway, "Codex could not generate a draft. Check the assistant connection and usage, then try again.")
+		api.Error(w, ai.BuildErrorStatus(err), err.Error())
 		return
 	}
 	decoder := json.NewDecoder(strings.NewReader(result))

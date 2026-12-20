@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -358,34 +359,85 @@ func (c *Codex) Restore(parent context.Context) {
 	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
-	if err == nil && info.Mode().IsRegular() && ensurePrivateDir(c.AuthDir) == nil {
-		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
-		defer cancel()
-		p, err := c.startProcess(ctx, "file")
-		if err == nil {
-			if hasAccount(ctx, p, "chatgpt") && ctx.Err() == nil {
-				c.setAccount(p, "chatgpt")
-				return
-			}
-			p.stopAndWait()
-		}
+	if err == nil && info.Mode().IsRegular() && c.tryRestoreLocked(parent) {
+		return
 	}
 	if parent.Err() == nil {
 		c.setLoginError("Could not restore ChatGPT sign-in. Sign in again to reconnect.")
 	}
 }
 
+func (c *Codex) tryRestoreLocked(parent context.Context) bool {
+	if !c.Available() || c.AuthDir == "" || parent.Err() != nil {
+		return false
+	}
+	c.mu.Lock()
+	inUse := c.connected() || c.pending != nil
+	c.mu.Unlock()
+	if inUse {
+		return c.Connected()
+	}
+	info, err := os.Lstat(filepath.Join(c.AuthDir, "auth.json"))
+	if err != nil || !info.Mode().IsRegular() || ensurePrivateDir(c.AuthDir) != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	p, err := c.startProcess(ctx, "file")
+	if err != nil {
+		return false
+	}
+	if hasAccount(ctx, p, "chatgpt") && ctx.Err() == nil {
+		c.setAccount(p, "chatgpt")
+		return true
+	}
+	p.stopAndWait()
+	return false
+}
+
+func (c *Codex) ensureConnected(parent context.Context) bool {
+	if c.Connected() {
+		return true
+	}
+	if c.AuthDir == "" {
+		return false
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for !c.authMu.TryLock() {
+		if time.Now().After(deadline) {
+			return c.Connected()
+		}
+		select {
+		case <-parent.Done():
+			return false
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+	defer c.authMu.Unlock()
+	return c.tryRestoreLocked(parent)
+}
+
 func (c *Codex) startProcess(ctx context.Context, store string) (*process, error) {
-	if safeWorkDir(c.Directory) != nil ||
-		c.AuthDir != "" && (filepath.Clean(c.Directory) == filepath.Clean(c.AuthDir) || ensurePrivateDir(c.AuthDir) != nil) {
+	if err := safeWorkDir(c.Directory); err != nil {
+		slog.Warn("Codex working directory check failed", "error", err)
+		return nil, errors.New("could not prepare private Codex directories")
+	}
+	if c.AuthDir != "" && (filepath.Clean(c.Directory) == filepath.Clean(c.AuthDir) || ensurePrivateDir(c.AuthDir) != nil) {
+		slog.Warn("Codex auth directory check failed")
 		return nil, errors.New("could not prepare private Codex directories")
 	}
 	p, err := launch(c.Binary, c.Directory, c.AuthDir, store)
 	if err != nil {
+		slog.Warn("Codex App Server launch failed", "error", err)
 		return nil, errProvider
 	}
 	if err := initialize(ctx, p); err != nil {
+		tail := ""
+		if p.stderr != nil {
+			tail = p.stderr.text()
+		}
 		p.stopAndWait()
+		slog.Warn("Codex App Server initialize failed", "error", err, "stderr", tail)
 		return nil, errProvider
 	}
 	return p, nil
@@ -522,16 +574,37 @@ func (c *Codex) turn(parent context.Context, prompt, thread, model, effort strin
 	if !ValidModel(model) || !ValidEffort(effort) {
 		return errors.New("invalid model or reasoning effort")
 	}
-	c.mu.Lock()
-	if c.turnDone != nil {
+	c.ensureConnected(parent)
+	waitDeadline := time.Now().Add(3 * time.Second)
+	var p *process
+	var accountType string
+	for {
+		c.mu.Lock()
+		turnDone := c.turnDone
+		if turnDone == nil {
+			if !c.connected() {
+				c.mu.Unlock()
+				return errDisconnected
+			}
+			p, accountType = c.process, c.accountType
+			break
+		}
 		c.mu.Unlock()
-		return errBusy
+		remaining := time.Until(waitDeadline)
+		if remaining <= 0 {
+			return errBusy
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-turnDone:
+			timer.Stop()
+		case <-parent.Done():
+			timer.Stop()
+			return parent.Err()
+		case <-timer.C:
+			return errBusy
+		}
 	}
-	if !c.connected() {
-		c.mu.Unlock()
-		return errDisconnected
-	}
-	p, accountType := c.process, c.accountType
 	if thread != "" {
 		if turns, ok := c.threads[thread]; !ok || turns >= 32 {
 			c.mu.Unlock()
@@ -541,7 +614,7 @@ func (c *Codex) turn(parent context.Context, prompt, thread, model, effort strin
 		c.mu.Unlock()
 		return errors.New("assistant chat limit reached; reconnect to clear in-memory history")
 	}
-	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	c.active = cancel
 	c.turnDone = make(chan struct{})
 	c.mu.Unlock()

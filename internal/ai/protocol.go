@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,11 +67,36 @@ type message struct {
 	Error  json.RawMessage `json:"error"`
 }
 
+type stderrBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *stderrBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	const limit = 4096
+	if len(p) >= limit {
+		b.buf = append(b.buf[:0], p[len(p)-limit:]...)
+	} else {
+		drop := max(0, len(b.buf)+len(p)-limit)
+		b.buf = append(b.buf[:copy(b.buf, b.buf[drop:])], p...)
+	}
+	return len(p), nil
+}
+
+func (b *stderrBuffer) text() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return providerMessage(string(b.buf))
+}
+
 type process struct {
 	cmd       *exec.Cmd
 	in        io.WriteCloser
 	out       io.ReadCloser
 	enc       *json.Encoder
+	stderr    *stderrBuffer
 	inbox     chan message
 	done      chan struct{}
 	closed    chan struct{}
@@ -122,10 +148,16 @@ func launch(binary, dir, authDir, store string) (*process, error) {
 	)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "RUST_LOG=off"}
+	for _, key := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
+		if val := os.Getenv(key); val != "" {
+			cmd.Env = append(cmd.Env, key+"="+val)
+		}
+	}
 	if authDir != "" {
 		cmd.Env = append(cmd.Env, "HOME="+authDir, "CODEX_HOME="+authDir)
 	}
-	cmd.Stderr = io.Discard
+	stderr := &stderrBuffer{}
+	cmd.Stderr = stderr
 	cmd.WaitDelay = 3 * time.Second
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -142,7 +174,7 @@ func launch(binary, dir, authDir, store string) (*process, error) {
 		return nil, err
 	}
 	started = true
-	p := &process{cmd: cmd, in: input, out: output, enc: json.NewEncoder(input), inbox: make(chan message, 64), done: make(chan struct{}), closed: make(chan struct{})}
+	p := &process{cmd: cmd, in: input, out: output, enc: json.NewEncoder(input), stderr: stderr, inbox: make(chan message, 64), done: make(chan struct{}), closed: make(chan struct{})}
 	go func() {
 		defer close(p.done)
 		if removeProfile != nil {
@@ -179,6 +211,9 @@ func launch(binary, dir, authDir, store string) (*process, error) {
 		}
 		p.stop()
 		_ = p.cmd.Wait()
+		if tail := p.stderr.text(); tail != "" {
+			slog.Warn("Codex App Server exited with stderr output", "stderr", tail)
+		}
 	}()
 	return p, nil
 }
@@ -317,10 +352,11 @@ func safeWorkDir(path string) error {
 	if err != nil {
 		return err
 	}
-	if len(entries) != 0 {
-		return errors.New("Codex working directory must be empty")
+	var cleanupErr error
+	for _, entry := range entries {
+		cleanupErr = errors.Join(cleanupErr, os.RemoveAll(filepath.Join(path, entry.Name())))
 	}
-	return nil
+	return cleanupErr
 }
 
 func clearAuthDir(path string) error {

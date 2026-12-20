@@ -23,7 +23,7 @@ func (c *Codex) ProjectDraft(ctx context.Context, prompt string, schema map[stri
 	if err := c.turn(ctx, prompt, "", "", "", schema, &final, false, func(Event) error { return nil }); err != nil {
 		return "", err
 	}
-	if len(final) == 0 || len(final) > 128<<10 {
+	if len(final) == 0 || len(final) > 256<<10 {
 		return "", errors.New("missing or oversized project draft")
 	}
 	return final, nil
@@ -44,7 +44,7 @@ func (c *Codex) ProjectBuild(ctx context.Context, prompt string, schema map[stri
 		slog.Warn("Codex project build failed", "status", BuildErrorStatus(err))
 		return "", nil, err
 	}
-	if len(final) == 0 || len(final) > 128<<10 {
+	if len(final) == 0 || len(final) > 256<<10 {
 		err := errors.New("missing or oversized project build proposal")
 		slog.Warn("Codex project build failed", "error", err, "response_bytes", len(final))
 		return "", usage, err
@@ -52,7 +52,7 @@ func (c *Codex) ProjectBuild(ctx context.Context, prompt string, schema map[stri
 	return final, usage, nil
 }
 
-// BuildErrorStatus distinguishes application errors from reverse proxy failures.
+// BuildErrorStatus maps Codex turn errors to accurate client/gateway HTTP codes.
 func BuildErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, errBusy):
@@ -63,6 +63,8 @@ func BuildErrorStatus(err error) int {
 		return http.StatusRequestTimeout
 	case errors.Is(err, context.Canceled):
 		return http.StatusConflict
+	case errors.Is(err, errProvider):
+		return http.StatusBadGateway
 	default:
 		return http.StatusUnprocessableEntity
 	}

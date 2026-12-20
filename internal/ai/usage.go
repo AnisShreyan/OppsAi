@@ -49,6 +49,12 @@ func (c *Codex) withRPC(parent context.Context, requireChatGPT bool, fn func(con
 
 	for {
 		c.mu.Lock()
+		connected := c.connected()
+		c.mu.Unlock()
+		if !connected && !c.tryRestoreLocked(parent) {
+			return errDisconnected
+		}
+		c.mu.Lock()
 		if !c.connected() {
 			c.mu.Unlock()
 			return errDisconnected

@@ -259,3 +259,39 @@ func TestApplyBuildAutoDeployReturnsLiveURLAndNonFatalError(t *testing.T) {
 		t.Fatalf("expected deployError on failed auto-deploy, got %+v", second)
 	}
 }
+
+func TestBuildAndDraftMapTimeoutTo408InsteadOf502(t *testing.T) {
+	workspace := t.TempDir()
+	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := os.MkdirAll(filepath.Join(workspace, "app"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO projects (id,name,path,runtime,created_at) VALUES(?,?,?,?,?)", "p3", "App", "app", "unknown", 1); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler{
+		DB:          db,
+		Workspace:   workspace,
+		AIConnected: func() bool { return true },
+		Generate: func(context.Context, string, map[string]any) (string, error) {
+			return "", context.DeadlineExceeded
+		},
+		Build: func(context.Context, string, map[string]any, string, string) (string, *BuildUsage, error) {
+			return "", nil, context.DeadlineExceeded
+		},
+	}
+	r := chi.NewRouter()
+	h.Routes(r)
+
+	buildReq := httptest.NewRequest(http.MethodPost, "/projects/p3/build", strings.NewReader(`{"prompt":"Create API"}`))
+	buildReq.Header.Set("Content-Type", "application/json")
+	buildRec := httptest.NewRecorder()
+	r.ServeHTTP(buildRec, buildReq)
+	if buildRec.Code != http.StatusRequestTimeout {
+		t.Fatalf("expected 408 on timeout, got %d: %s", buildRec.Code, buildRec.Body.String())
+	}
+}

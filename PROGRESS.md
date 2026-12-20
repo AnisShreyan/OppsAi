@@ -1,5 +1,17 @@
 # Verification and progress
 
+## Codex process auto-recovery, stderr diagnostics, and draft/build HTTP status mapping · 2026-12-21
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web run check` and `npm --prefix web run build` | Passed on macOS ARM64 with 0 Svelte diagnostics. |
+| `npm --prefix web run test` | All 18 Playwright tests passed outside the command sandbox. |
+| `go vet -tags frontend ./...` | Passed on macOS ARM64 with no diagnostics. |
+| `go test -count=1 -tags frontend ./...` and `go test -race -tags frontend ./internal/ai` | Passed across all Go packages on macOS ARM64 outside the sandbox, including `TestCodexAutoRecoversDeadProcessAndWorkDir` and `TestBuildAndDraftMapTimeoutTo408InsteadOf502`. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags frontend ./cmd/oppsai` and `GOOS=linux GOARCH=arm64 go build ./cmd/oppsai-agent` | Passed cleanly on macOS ARM64. |
+
+Note: `docker --context desktop-linux` daemon was not running on macOS during this pass (`unix:///Users/anis/.docker/run/docker.sock`), so `oppsai-local` container binary replacement remains pending until Docker Desktop or the target VPS runs and pulls/deploys the updated binary. No release status change was performed.
+
 ## Build request alignment · 2026-12-20
 
 `npm --prefix web run check`, `npm --prefix web run build` and `npm --prefix web run test` passed on macOS. A temporary Playwright fixture run with `node --test --test-name-pattern="builds inside" web/tests/align-preview.mjs` verified the light theme at 1440 and 390 pixels using sample model descriptions. The fixture was removed after screenshot review.
