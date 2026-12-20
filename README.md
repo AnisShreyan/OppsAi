@@ -6,6 +6,26 @@ OppsAi is a self-hosted Linux VPS management panel. The Go dashboard embeds a Sv
 
 This GitHub prerelease is for disposable test VMs. Choose the Linux test archive under Assets. The source code downloads are for developers. The archive includes both architectures and requires no source build. The bundled README predates public distribution. Use the download instructions below. See the [release readiness report](docs/release-readiness.md), [compatibility matrix](docs/compatibility.md), and [security model](docs/security.md).
 
+## One-command installation
+
+Use a **fresh disposable Ubuntu 24.04 or Debian 13 VPS** running systemd on AMD64 or ARM64. This alpha is for testing only. Connect with `ssh -t USER@VPS` as root or a sudo user. You need Bash, curl, trusted CA certificates and the [standard host tools](#prepare-the-linux-host). If curl is missing, follow that preparation section first.
+
+Paste this line into the **VPS terminal** and press Enter.
+
+```sh
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/59702c9e1ce211adb6b371f5cd93abb066a7336b/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
+```
+
+1. The [installer script](https://raw.githubusercontent.com/AnisShreyan/OppsAi/59702c9e1ce211adb6b371f5cd93abb066a7336b/scripts/get-oppsai.sh) checks the host, downloads the 35 MiB package from GitHub Releases and verifies its pinned SHA-256 and signatures. To check the download without installing, append ` --verify-only` to the command.
+2. Enter your sudo password if asked. Choose a dashboard username and enter a unique password of at least 12 bytes twice. Password input stays hidden. Setup enables the dashboard and agent at boot.
+3. On **your computer**, open a second terminal. Replace `USER@VPS` with your SSH login and server address and leave this session running.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8088:127.0.0.1:8088 USER@VPS
+```
+
+Open [http://127.0.0.1:8088](http://127.0.0.1:8088) and sign in with the new dashboard credentials. Keep port 8088 private. Continue with [health checks](#first-login-and-acceptance-checks) or see [troubleshooting](#troubleshooting). The manual installation below is an alternative for offline hosts or step-by-step verification.
+
 ## Dashboard features
 
 | Area | What you can do |

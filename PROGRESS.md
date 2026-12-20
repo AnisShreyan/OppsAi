@@ -447,3 +447,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - CI 50656594345 passed for f589fe2. One-time GitHub Actions run 50657052050 checked the original package digest and published the prerelease with `gh release create`. Removed the temporary workflow after success.
 - `git ls-remote origin refs/tags/v0.1.0-alpha` returned f589fe2. GitHub releases API confirmed a public prerelease with one 36,909,945-byte Linux test asset matching the previously recorded SHA-256. Updated both README download links. No production signing or new reboot tests.
 - Downloaded the GitHub release URL with `curl -fsSL` and piped into `sha256sum`. The complete download matched ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e.
+
+### 2026-12-20 — Guided terminal installation
+
+- `bash -n scripts/get-oppsai.sh` passed. `curl -fsSL` on the pinned 59702c9 URL piped to `cmp - scripts/get-oppsai.sh` matched.
+- Ran the README command with `--verify-only` using `docker run --rm oppsai-local-systemd:ubuntu24.04 bash -c` on ARM64. GitHub release download, SHA-256, bootstrap signature and platform verification passed. Running without the flag stopped as expected without systemd. No live service setup, credential prompts or AMD64 execution tested in this run.
