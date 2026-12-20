@@ -12,7 +12,7 @@
 	let deployment = $state<Deployment>();
 	let loading = $state(true);
 	let busy = $state<Action>();
-	let confirming = $state(false);
+	let confirming = $state<Action>();
 	let error = $state('');
 	let notice = $state('');
 	let originHostname = $state('');
@@ -53,11 +53,11 @@
 	});
 
 	async function execute(action: Action) {
-		if (busy || loading || !deployment || (action === 'rollback' && (!confirming || !deployment.previous))) return;
+		if (busy || loading || !deployment || action !== confirming || (action === 'rollback' && !deployment.previous)) return;
 		busy = action;
 		error = '';
 		notice = '';
-		confirming = false;
+		confirming = undefined;
 		try {
 			deployment = await api<Deployment>(endpoint, 'POST', { action });
 			if (!deployment.active) throw new Error('The server did not confirm an active deployment.');
@@ -74,8 +74,8 @@
 <div class="toolbar">
 	<Button class="icon-button" aria-label="Refresh deployment" onclick={load} disabled={loading || !!busy}><RefreshCw size={16} /></Button>
 	<div class="actions push">
-		<Button onclick={() => confirming = true} disabled={loading || !!busy || !deployment?.previous}><RotateCcw size={16} /> Roll back</Button>
-		<Button variant="primary" onclick={() => execute('deploy')} disabled={loading || !!busy || !deployment}><Upload size={16} /> Deploy snapshot</Button>
+		<Button onclick={() => confirming = 'rollback'} disabled={loading || !!busy || !deployment?.previous}><RotateCcw size={16} /> Roll back</Button>
+		<Button variant="primary" onclick={() => confirming = 'deploy'} disabled={loading || !!busy || !deployment}><Upload size={16} /> Deploy snapshot</Button>
 	</div>
 </div>
 {#if busy}<p class="inline-notice" role="status">{busy === 'deploy' ? 'Publishing a static snapshot…' : 'Restoring the previous snapshot…'}</p>{/if}
@@ -95,10 +95,10 @@
 	</dl>
 {/if}
 
-<Dialog open={confirming} title="Roll back deployment" onclose={() => confirming = false}>
-	<p>Restore the previous published snapshot? The live URL will serve that snapshot after activation.</p>
+<Dialog open={!!confirming} title={confirming === 'rollback' ? 'Roll back deployment' : 'Deploy snapshot'} onclose={() => confirming = undefined}>
+	<p>{confirming === 'rollback' ? 'Restore the previous published snapshot? The live URL will serve that snapshot after activation.' : 'Publish the current static files to the live site?'}</p>
 	<div class="actions">
-		<Button class="push" onclick={() => confirming = false}>Cancel</Button>
-		<Button variant="danger" onclick={() => execute('rollback')}>Confirm rollback</Button>
+		<Button class="push" onclick={() => confirming = undefined}>Cancel</Button>
+		<Button variant="primary" onclick={() => confirming && execute(confirming)}>{confirming === 'rollback' ? 'Confirm rollback' : 'Start deployment'}</Button>
 	</div>
 </Dialog>

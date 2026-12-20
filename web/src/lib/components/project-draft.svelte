@@ -1,15 +1,27 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { FileCode, Sparkles } from '@lucide/svelte';
 	import { api, errorMessage, type Project } from '../api';
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 
-	let { open, onclose, oncreated }: { open: boolean; onclose: () => void; oncreated: (project: Project) => void } = $props();
+	let {
+		initialBrief,
+		methodsBar,
+		open,
+		onclose,
+		oncreated
+	}: {
+		initialBrief: string;
+		methodsBar: Snippet<[boolean]>;
+		open: boolean;
+		onclose: () => void;
+		oncreated: (project: Project) => void;
+	} = $props();
 	type Kind = 'container' | 'static' | 'stack' | 'compose';
 	type File = { path: string; content: string };
 	let kind = $state<Kind>('container');
-	let brief = $state('');
+	let brief = $state(untrack(() => initialBrief));
 	let name = $state('');
 	let path = $state('');
 	let result = $state<File[]>();
@@ -29,6 +41,7 @@
 		request = controller;
 		try {
 			const draft = await api<{ files: File[] }>('/projects/draft', 'POST', { kind, brief }, controller.signal);
+			if (!draft?.files?.length) throw new Error('Codex returned no files for review.');
 			result = draft.files;
 			selected = 0;
 		} catch (cause) {
@@ -54,10 +67,18 @@
 	}
 </script>
 
-<Dialog {open} title={result ? 'Review project files' : 'Create with AI'} {onclose} locked={!!busy}>
-	<form class="form" onsubmit={(event) => { event.preventDefault(); void (result ? save() : generate()); }}>
+<Dialog {open} title={result ? 'Review project files' : 'New project'} {onclose} locked={!!busy}>
+	<form
+		class="form"
+		onsubmit={(event) => {
+			event.preventDefault();
+			void (result ? save() : generate());
+		}}
+	>
 		{#if !result}
-			<label>Project type
+			{@render methodsBar(!!busy)}
+			<label>
+				Project type
 				<select bind:value={kind} disabled={!!busy}>
 					<option value="container">Web app or API</option>
 					<option value="static">Static website</option>
@@ -66,17 +87,31 @@
 				</select>
 			</label>
 			{#if kind === 'compose'}
-				<p class="muted">Generate application code and a Compose file for review. Compose startup requires a separate runtime.</p>
+				<p class="muted">
+					Generate application code and a Compose file for review. Compose startup requires a separate runtime.
+				</p>
 			{:else if kind === 'stack'}
-				<p class="muted">Run the app and up to three companion containers together through Deployment. Release data is ephemeral.</p>
+				<p class="muted">
+					Run the app and up to three companion containers together through Deployment. Release data is ephemeral.
+				</p>
 			{:else}
-				<p class="muted">Review the generated files before saving. Publish from the Deployment tab when the host supports it.</p>
+				<p class="muted">
+					Review the generated files before saving. Publish from the Deployment tab when the host supports it.
+				</p>
 			{/if}
-			<label>What should the project do?
-				<textarea bind:value={brief} rows="5" required maxlength="8000" disabled={!!busy} placeholder="Describe the main screens or API endpoints, data, and preferred stack."></textarea>
+			<label>
+				What should the project do?
+				<textarea
+					bind:value={brief}
+					rows="5"
+					required
+					maxlength="8000"
+					disabled={!!busy}
+					placeholder="Describe your project and how it should work…"></textarea>
 			</label>
 		{:else}
-			<label>Generated files ({result.length})
+			<label>
+				Generated files ({result.length})
 				<select bind:value={selected}>
 					{#each result as file, index (file.path)}
 						<option value={index}>{file.path}</option>
@@ -84,17 +119,39 @@
 				</select>
 			</label>
 			{#if result[selected]}
-				<textarea class="project-source mono" rows="10" readonly aria-label={result[selected].path} value={result[selected].content}></textarea>
+				<textarea
+					class="project-source mono"
+					rows="10"
+					readonly
+					aria-label={result[selected].path}
+					value={result[selected].content}></textarea>
 			{/if}
 			<label>Project name <input bind:value={name} required maxlength="100" disabled={!!busy} /></label>
-			<label>Project directory <input bind:value={path} required maxlength="64" pattern={directoryPattern} placeholder="my-project" disabled={!!busy} /></label>
+			<label>
+				Project directory <input
+					bind:value={path}
+					required
+					maxlength="64"
+					pattern={directoryPattern}
+					placeholder="my-project"
+					disabled={!!busy}
+				/>
+			</label>
 		{/if}
 		{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 		<div class="actions">
 			{#if busy === 'generating'}
 				<Button onclick={() => request?.abort()}>Cancel generation</Button>
 			{:else if result}
-				<Button onclick={() => { result = undefined; error = ''; }} disabled={!!busy}>Edit brief</Button>
+				<Button
+					onclick={() => {
+						result = undefined;
+						error = '';
+					}}
+					disabled={!!busy}
+				>
+					Edit brief
+				</Button>
 			{:else}
 				<Button onclick={onclose}>Cancel</Button>
 			{/if}

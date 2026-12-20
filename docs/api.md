@@ -14,7 +14,7 @@ Module `github.com/AnisShreyan/OppsAi`. All API paths start with `/api`. Except 
 | DELETE /api/sessions/{id} | 204 |
 | GET/PUT /api/settings | `{dashboardName,onboarding,hostname,version}`; update accepts only `dashboardName,onboarding` |
 | GET /api/audit | Array of `{action,target,outcome,at}` |
-| GET /api/overview, WS /api/overview/ws | `{hostname,distribution,uptimeSeconds,cpuPercent,ramPercent,diskPercent,networkReceived,networkSent,runningServices,projects,activeIncidents}`; unavailable counters are null |
+| GET /api/overview, WS /api/overview/ws | `{hostname,distribution,uptimeSeconds,logicalCPUs?,cpuPercent,ramPercent,ramUsed,ramTotal,diskPercent,diskUsed,diskTotal,networkReceived,networkSent,runningServices,projects,activeIncidents,sampledAt}`. Sizes and network counters are bytes. Unavailable counters are null. `logicalCPUs` counts logical CPUs available to the dashboard process. `sampledAt` is the RFC 3339 collection time, null before the first sample. Stream frames can repeat a cached sample. Use distinct sample times for rates |
 | GET /api/files?path=. | Array of `{name,path,type,size,mode,modifiedAt}`, directories are `directory` |
 | GET /api/files/content?path= | Stream file, optional `download=1` |
 | PUT /api/files/content?path= | Raw file bytes |

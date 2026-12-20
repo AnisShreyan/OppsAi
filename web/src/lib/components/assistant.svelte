@@ -1,13 +1,42 @@
 <script lang="ts">
-	import { onDestroy, tick, untrack } from 'svelte';
-	import { ArrowUp, Copy, ExternalLink, RefreshCw, Sparkles, Square, X } from '@lucide/svelte';
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+	import {
+		ArrowUp,
+		Copy,
+		ExternalLink,
+		RefreshCw,
+		Plus,
+		Activity,
+		Square,
+		SquareTerminal,
+		Plug,
+		Server
+	} from '@lucide/svelte';
 	import { api, errorMessage, request, type AIStatus } from '../api';
 	import { readTurn } from '../assistant-stream';
 	import Button from './ui/button.svelte';
 	import State from './state.svelte';
+	import Dialog from './ui/dialog.svelte';
 	import CodexUsage from './codex-usage.svelte';
 
-	let { open, draft = $bindable(), status, aiError, checkingAI, refresh, onconnected, onclose }: {
+	let {
+		children,
+		view,
+		host,
+		onnew,
+		open,
+		draft = $bindable(),
+		status,
+		aiError,
+		checkingAI,
+		refresh,
+		onconnected,
+		onclose
+	}: {
+		children: Snippet;
+		view: string;
+		host: string;
+		onnew: (text?: string) => void;
 		open: boolean;
 		draft: string;
 		status?: AIStatus;
@@ -27,7 +56,32 @@
 	let stopping = $state(false);
 	let connecting = $state(false);
 	let personalAction = $state<'start' | 'cancel'>();
-	let showUsage = $state(false);
+	let confirming = $state(false);
+	$effect(() => {
+		if (!open && view !== 'codex') apiKey = '';
+	});
+	let usageVersion = $state(0);
+	async function disconnect() {
+		connecting = true;
+		failed = '';
+		try {
+			await api('/ai/disconnect', 'POST');
+			const result = await refresh();
+			if (result?.connected) failed = 'The server did not confirm disconnection.';
+			else draft = '';
+		} catch (cause) {
+			failed = errorMessage(cause);
+		} finally {
+			connecting = false;
+			confirming = false;
+		}
+	}
+	function build() {
+		const text = draft;
+		draft = '';
+
+		onnew(text);
+	}
 	let announcedConnection = false;
 	let failed = $state('');
 	let notice = $state('');
@@ -144,7 +198,20 @@
 
 	async function send() {
 		const prompt = draft.trim();
-		if (!prompt || promptTooLong || busy || stopping || checkingAI || !status?.connected) return;
+		if (!prompt) {
+			document.getElementById('question')?.focus();
+			return;
+		}
+		if (promptTooLong || busy || stopping || checkingAI || !status?.connected) return;
+		if (
+			!open &&
+			/^(?:please\s+)?(?:build|create|scaffold|generate|make)\b.*\b(?:app|application|website|site|project|api|stack|dashboard)\b/i.test(
+				prompt
+			)
+		) {
+			build();
+			return;
+		}
 		busy = true;
 		failed = '';
 		notice = '';
@@ -172,6 +239,7 @@
 				void scrollToLatest();
 			});
 			if (!output?.text) failed = 'The provider returned no response.';
+			usageVersion++;
 			if (status?.inferenceVerified === false) void refresh();
 		} catch (cause) {
 			if (!active.signal.aborted) {
@@ -185,87 +253,236 @@
 	}
 </script>
 
-{#if open}
-	<aside class="assistant-panel" aria-label="AI assistant">
-		<div class="assistant-header">
-			<span class="assistant-icon"><Sparkles size={17} /></span>
-			<h2>AI assistant</h2>
-			{#if status?.connected && status.accountType}
-				<span class="assistant-account">{status.accountType === 'chatgpt' ? 'ChatGPT' : 'API key'}</span>
-			{/if}
-			<Button class="push icon-button" variant="ghost" aria-label="Close assistant" onclick={onclose}><X size={18} /></Button>
-		</div>
-
-		{#if status?.connected && status.accountType === 'chatgpt'}
-			<details class="assistant-usage" bind:open={showUsage}>
-				<summary>Codex usage limits</summary>
-				{#if showUsage}<CodexUsage accountType={status.accountType} compact />{/if}
-			</details>
-		{/if}
-		{#if (checkingAI && !status) || aiError}
-			<div class="assistant-body"><State loading={checkingAI} error={aiError} retry={refresh} /></div>
-		{:else if !status?.connected}
-			<div class="assistant-body">
-				<h3>Connect OpenAI</h3>
-				{#if status?.pendingLogin}
-					<div class="assistant-device-login">
-						<p>Open ChatGPT and enter this device code to authorize Codex.</p>
-						<div class="assistant-device-code">
-							<code>{status.pendingLogin.userCode}</code>
-							<Button onclick={copyCode}><Copy size={14} /> Copy code</Button>
-						</div>
-						<a class="assistant-verification-link" href={status.pendingLogin.verificationUrl} target="_blank" rel="noopener noreferrer">Open ChatGPT <ExternalLink size={14} /></a>
-						<div class="actions">
-							<Button onclick={refresh} disabled={checkingAI || !!personalAction}>Check now</Button>
-							<Button onclick={() => personal('cancel')} disabled={!!personalAction || connecting}>{personalAction === 'cancel' ? 'Cancelling…' : 'Cancel'}</Button>
-						</div>
-					</div>
-				{:else if status?.personalAccountAvailable}
-					<Button variant="primary" onclick={() => personal('start')} disabled={!!personalAction || connecting}>
-						{personalAction === 'start' ? 'Starting sign-in…' : 'Sign in with ChatGPT'}
-					</Button>
-				{/if}
-				{#if status?.available}
-					<form class="form" onsubmit={(event) => { event.preventDefault(); void connect(); }}>
-						<label>OpenAI API key <input bind:value={apiKey} type="password" autocomplete="off" required minlength="20" maxlength="512" /></label>
-						<Button type="submit" disabled={connecting || !!personalAction}>{connecting ? 'Connecting…' : 'Connect API key'}</Button>
-					</form>
-				{:else}
-					<p class="muted">{status?.reason || 'Codex App Server is unavailable.'}</p>
-					<Button onclick={refresh}><RefreshCw size={15} /> Check connection</Button>
-				{/if}
-			</div>
-		{:else}
-			<div class="assistant-body assistant-conversation" bind:this={conversation} onscroll={() => {
-				if (conversation) followOutput = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 40;
-			}} aria-live="polite" aria-relevant="additions">
-				{#if messages.length}
-					<Button class="new-chat" variant="ghost" onclick={clear} disabled={busy || stopping}>New conversation</Button>
-					{#each messages as message (message.id)}
-						{#if message.text}<div class:from-user={message.role === 'user'} class="message"><span class="sr-only">{message.role}</span>{message.text}</div>{/if}
-					{/each}
-				{:else}
-					<h3>How can I help?</h3>
-					<p class="muted">Ask about your projects, services, or incidents.</p>
-				{#if status?.inferenceVerified === false}<p class="muted">Send a message to verify model access.</p>{/if}
-				{/if}
-				{#if events.length}<ul class="assistant-events">{#each events as activity}<li>{activity}</li>{/each}</ul>{/if}
-				{#if busy}<p class="muted" role="status">Response in progress…</p>{/if}
-			</div>
-			<form class="assistant-composer" onsubmit={(event) => { event.preventDefault(); void send(); }}>
-				<textarea aria-label="Message to assistant" placeholder="Message the assistant" bind:value={draft} maxlength="12000" rows="3"></textarea>
-				{#if promptTooLong}<p class="inline-error" role="alert">Messages must be at most 16,000 bytes.</p>{/if}
+{#snippet account()}
+	{#if (checkingAI && !status) || aiError}
+		<State loading={checkingAI} error={aiError} retry={refresh} />
+	{:else if status?.connected}
+		<p>
+			{status.accountType === 'chatgpt'
+				? 'A ChatGPT account is connected.'
+				: status.accountType === 'apiKey'
+					? 'An OpenAI API key is connected.'
+					: 'Codex connected.'}
+		</p>
+		{#if status.inferenceVerified === false}<small>Send a message to verify model access.</small>{/if}
+		<Button onclick={() => (confirming = true)} disabled={busy || connecting || checkingAI}>Disconnect</Button>
+	{:else}
+		{#if status?.pendingLogin}
+			<div class="assistant-device-login">
+				<p>Open ChatGPT and enter this device code to authorize Codex.</p>
+				<div class="assistant-device-code">
+					<code>{status.pendingLogin.userCode}</code>
+					<Button onclick={copyCode}><Copy size={14} /> Copy code</Button>
+				</div>
+				<a
+					class="assistant-verification-link"
+					href={status.pendingLogin.verificationUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					Open ChatGPT <ExternalLink size={14} />
+				</a>
 				<div class="actions">
+					<Button onclick={refresh} disabled={checkingAI || !!personalAction}>Check now</Button>
+					<Button onclick={() => personal('cancel')} disabled={!!personalAction || connecting}>
+						{personalAction === 'cancel' ? 'Cancelling…' : 'Cancel'}
+					</Button>
+				</div>
+			</div>
+		{:else if status?.personalAccountAvailable}
+			<Button variant="primary" onclick={() => personal('start')} disabled={!!personalAction || connecting}>
+				{personalAction === 'start' ? 'Starting sign-in…' : 'Sign in with ChatGPT'}
+			</Button>
+		{/if}
+		{#if status?.available}
+			<form
+				class="form"
+				onsubmit={(event) => {
+					event.preventDefault();
+					void connect();
+				}}
+			>
+				<label>
+					OpenAI API key <input
+						bind:value={apiKey}
+						type="password"
+						autocomplete="off"
+						required
+						minlength="20"
+						maxlength="512"
+					/>
+				</label>
+				<Button type="submit" disabled={connecting || !!personalAction}>
+					{connecting ? 'Connecting…' : 'Connect API key'}
+				</Button>
+			</form>
+		{:else}
+			<p class="muted">{status?.reason || 'Codex App Server is unavailable.'}</p>
+			<Button onclick={refresh}><RefreshCw size={15} /> Check connection</Button>
+		{/if}
+	{/if}
+	{#if status?.loginError}<p class="inline-error" role="alert">{status.loginError}</p>{/if}
+{/snippet}
+
+{#snippet composer()}
+	<section class="card copilot">
+		<svg
+			class="wave"
+			viewBox="0 0 260 120"
+			preserveAspectRatio="none"
+			fill="none"
+			stroke="var(--accent)"
+			opacity=".35"
+			stroke-width=".8"
+			aria-hidden="true"
+		>
+			{#each Array(25) as _, i}
+				<path
+					d={'M0 ' +
+						(67 + i * 2) +
+						' C80 ' +
+						(8 + i * 1.5) +
+						' 119 ' +
+						(175 - i * 4) +
+						' 185 ' +
+						(57 - i * 0.8) +
+						' S280 ' +
+						(12 + i * 3) +
+						' 327 ' +
+						(28 + i * 3)}
+				/>
+			{/each}
+		</svg>
+		<div class="row">
+			<span class="codemark"><SquareTerminal size={25} /></span>
+			<div>
+				<h2>Codex</h2>
+				<small>
+					{#if status?.connected}<span class="ok"><i class="dot"></i>Connected</span>
+						{#if status.accountType}
+							· <span>
+								{status.accountType === 'chatgpt' ? (view === 'overview' ? 'Personal' : 'ChatGPT') : 'API key'}
+							</span>{/if}
+					{:else}{checkingAI ? 'Checking connection…' : aiError ? 'Unavailable' : 'Disconnected'}{/if}
+				</small>
+			</div>
+		</div>
+		{#if status?.connected}
+			{#if messages.length}
+				<div
+					class="talk"
+					bind:this={conversation}
+					onscroll={() => {
+						if (conversation)
+							followOutput = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 40;
+					}}
+					aria-live="polite"
+				>
+					{#each messages as message (message.id)}
+						{#if message.text}<div class:mine={message.role === 'user'} class="bubble">
+								<span class="sr-only">{message.role}</span>{message.text}
+							</div>{/if}
+					{/each}
+					{#each events as activity}<small>{activity}</small>{/each}
+					{#if busy}<small role="status">Response in progress…</small>{/if}
+				</div>
+			{:else}<p>How can I help with your VPS?</p>{/if}
+			<form
+				class="prompt"
+				onsubmit={(event) => {
+					event.preventDefault();
+					void send();
+				}}
+			>
+				<textarea
+					id="question"
+					aria-label="Message to assistant"
+					placeholder="Ask about a process or describe a new project…"
+					bind:value={draft}
+					maxlength="12000"
+					rows="2"
+					onkeydown={(event) => {
+						if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+							event.preventDefault();
+							void send();
+						}
+					}}></textarea>
+				{#if promptTooLong}<p class="inline-error" role="alert">Messages must be at most 16,000 bytes.</p>{/if}
+				<div class="bar">
+					<small class="row"><Server size={18} />{host || 'This VPS'}</small>
 					{#if busy}
 						<Button onclick={stop} disabled={stopping}><Square size={14} /> {stopping ? 'Stopping…' : 'Stop'}</Button>
 					{:else}
-						<Button variant="primary" type="submit" disabled={!draft.trim() || promptTooLong || stopping || checkingAI}><ArrowUp size={16} /> Send</Button>
+						<Button
+							variant="primary"
+							type="submit"
+							aria-label="Send"
+							disabled={promptTooLong || stopping || checkingAI || connecting}
+						>
+							<ArrowUp size={18} />
+						</Button>
 					{/if}
 				</div>
 			</form>
+			<div class="quick">
+				<Button
+					disabled={busy || checkingAI || !!draft.trim()}
+					onclick={() => {
+						draft = 'Check VPS health and summarize any active incidents.';
+						void send();
+					}}
+				>
+					<Activity size={14} />Check health
+				</Button>
+				{#if !open}<Button onclick={build}><Plus size={14} />Build a project</Button>{/if}
+				{#if messages.length}<Button onclick={clear} disabled={busy || stopping}>Clear chat</Button>{/if}
+			</div>
+		{:else}
+			<p>Use your personal ChatGPT account on this VPS.</p>
+			{#if open || view === 'codex'}<div class="stack">{@render account()}</div>
+			{:else}<a class="button button-primary" href="#codex"><Plug size={18} />Connect Codex</a>{/if}
 		{/if}
-		{#if failed}<p class="inline-error assistant-error" role="alert">{failed}</p>{/if}
-		{#if status?.loginError}<p class="inline-error assistant-error" role="alert">{status.loginError}</p>{/if}
-		{#if notice}<p class="inline-notice assistant-error" role="status">{notice}</p>{/if}
-	</aside>
+		{#if failed}<p class="inline-error" role="alert">{failed}</p>{/if}
+		{#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
+	</section>
+{/snippet}
+
+{#if open}
+	<Dialog open title="Personal Codex" {onclose}>{@render composer()}</Dialog>
+{:else if view === 'overview' || view === 'codex'}
+	<div class="stack">
+		{@render composer()}
+		{#if view === 'overview'}
+			{#key usageVersion}<CodexUsage accountType={status?.connected ? status.accountType : undefined} compact />{/key}
+		{:else}
+			<section class="card">
+				<h3>Token activity</h3>
+				<p>Per-turn input, output and daily token totals are unavailable. The server only reports account limits.</p>
+			</section>
+		{/if}
+	</div>
+	{#if view === 'codex'}
+		<div class="stack">
+			{#if status?.connected}
+				<section class="card stack">
+					<h3>Personal account</h3>
+					{@render account()}
+				</section>
+			{/if}
+			{#key usageVersion}<CodexUsage accountType={status?.connected ? status.accountType : undefined} />{/key}
+			{@render children()}
+		</div>
+	{/if}
 {/if}
+<Dialog open={confirming} title="Disconnect Codex?" onclose={() => (confirming = false)} locked={connecting}>
+	<p>Your VPS dashboard, processes and projects will stay available.</p>
+	<div class="actions">
+		<Button disabled={connecting} onclick={() => (confirming = false)}>Cancel</Button><Button
+			variant="danger"
+			disabled={connecting}
+			onclick={disconnect}
+		>
+			Disconnect
+		</Button>
+	</div>
+</Dialog>

@@ -55,6 +55,10 @@ async function dashboard(t, handlers = {}, options = {}) {
 		'GET /api/session': () => ({ json: session }),
 		'GET /api/settings': () => ({ json: settings }),
 		'GET /api/overview': () => ({ json: overview }),
+		'GET /api/services': () => json([]),
+		'GET /api/incidents': () => json([]),
+		'GET /api/projects/inventory': () => json([]),
+		'GET /api/audit': () => json([]),
 		'GET /api/ai/status': () => ({ json: disconnected }),
 		...handlers
 	};
@@ -145,12 +149,12 @@ test('honors project capabilities, retries the project directory, and preserves 
 	});
 	await page.goto(origin + '/#projects');
 	await visible(page.getByText('Capabilities unavailable', { exact: true }));
-	assert.equal(await button(page, 'Add project').isDisabled(), true);
+	assert.equal(await button(page, 'New project').isDisabled(), true);
 	await button(page, 'Try again').click();
-	await button(page, 'Discover projects').click();
+	await button(page, 'Discover').click();
 	await button(page, 'Import').click();
-	assert.equal(await page.getByLabel('Method').inputValue(), 'import');
-	assert.equal(await page.getByLabel('Method').locator('option[value="clone"]').isDisabled(), true);
+	assert.equal(await button(page.getByRole('dialog'), 'Import').getAttribute('aria-pressed'), 'true');
+	assert.equal(await button(page.getByRole('dialog'), 'Git clone').isDisabled(), true);
 	await button(page.getByRole('dialog'), 'Add project').click();
 	await visible(heading(page, project.name));
 	await button(page, 'Health').click();
@@ -159,6 +163,8 @@ test('honors project capabilities, retries the project directory, and preserves 
 	await visible(page.getByText('Awaiting first check', { exact: true }));
 	await button(page, 'Deployment').click();
 	await button(page, 'Deploy snapshot').click();
+	assert.equal(requests.some(req => req.key === 'POST /api/projects/p1/deployment'),false);
+	await button(page, 'Start deployment').click();
 	await visible(page.getByText('Static snapshot published.', { exact: true }));
 	assert.equal(await page.getByRole('link', { name: 'Open site' }).getAttribute('href'), 'https://static.example.test/p/p1/');
 	await button(page, 'Files').click();
@@ -173,7 +179,7 @@ test('honors project capabilities, retries the project directory, and preserves 
 	await button(page, 'Overview').click();
 	await visible(editor);
 	page.once('dialog', (dialog) => dialog.dismiss());
-	await page.getByRole('link', { name: 'Overview', exact: true }).click();
+	await page.getByRole('link', { name: 'Dashboard', exact: true }).click();
 	await page.waitForURL('**/#projects');
 	await visible(editor);
 	await button(page, 'Save file').click();
@@ -213,11 +219,10 @@ test('reports live-metrics disconnection and exchanges binary terminal data afte
 		socket.send(Buffer.from('test shell ready'));
 	});
 	await page.goto(origin);
-	await visible(page.getByText('Live updates', { exact: true }));
+	await visible(page.getByText('Online', { exact: true }));
 	await metrics.close({ code: 1001 });
 	await visible(page.getByText('Live updates disconnected', { exact: true }));
-	await button(page, 'Open navigation').click();
-	await page.getByRole('navigation', { name: 'Dashboard navigation' }).getByRole('link', { name: 'Terminal' }).click();
+	await page.getByRole('link', { name: 'Open terminal' }).click();
 	await visible(page.getByText('Linux terminal is unavailable', { exact: true }));
 	await button(page, 'Reconnect').click();
 	await visible(page.getByText('Connected', { exact: true }));
@@ -249,6 +254,10 @@ test('limits service controls to manageable units and requires a fresh verified 
 	const restricted = page.getByRole('row').filter({ hasText: 'restricted.service' });
 	assert.equal(await button(restricted, 'Logs').count(), 0);
 	assert.equal(await restricted.getByRole('combobox').count(), 0);
+	await button(page, 'Inspect restricted.service').click();
+	assert.equal(await page.getByRole('dialog').getByRole('combobox').count(), 0);
+	await button(page,'Close dialog').click();
+	await button(page,'Inspect demo.service').click();
 	await button(page, 'Logs').click();
 	await visible(page.getByText('Observed failed unit', { exact: true }));
 	await button(page, 'Close dialog').click();
@@ -342,7 +351,7 @@ test('keeps an assistant turn active when cancellation fails and aborts after th
 	});
 	try {
 		await page.goto(origin);
-		await button(page, 'AI assistant').click();
+		await page.getByRole('link',{name:'Codex',exact:true}).click();
 		await page.getByRole('textbox', { name: 'Message to assistant' }).fill('Check service status');
 		await button(page, 'Send').click();
 		await button(page, 'Stop').click();
@@ -388,11 +397,13 @@ test('configures a managed workload, cancels deployment, and verifies a project 
 	assert.equal(await button(page, 'Deploy').isDisabled(), true);
 	await button(page, 'Save configuration').click();
 	await visible(page.getByText('Deployment configuration saved.'));
+	await button(page,'Environment').click();
 	await page.getByLabel('Variable name').fill('SAMPLE_KEY');
 	await page.getByLabel('Value', { exact: true }).fill('private-value');
 	await button(page, 'Save variable').click();
 	await visible(page.getByText('SAMPLE_KEY', { exact: true }));
 	assert.equal(await page.getByLabel('Value', { exact: true }).inputValue(), '');
+	await button(page,'Deployment').click();
 	await button(page, 'Deploy').click();
 	await button(page, 'Confirm').click();
 	await button(page, 'Cancel operation').click();
@@ -437,7 +448,7 @@ test('finds a live project service and requires source review before saving an A
 	await visible(page.getByRole('cell', { name: '127.0.0.1:9000' }));
 	await page.getByLabel('Filter workloads').fill('missing');
 	await visible(page.getByText('No workloads match the filter.', { exact: true }));
-	await button(page, 'Create with AI').click();
+	await button(page, 'New project').click();
 	await page.getByLabel('Project type').selectOption('stack');
 	await page.getByLabel('What should the project do?').fill('Create a web app with a background worker.');
 	await button(page, 'Generate draft').click();
@@ -457,5 +468,131 @@ test('finds a live project service and requires source review before saving an A
 	await button(page, 'Disconnect').click();
 	await visible(button(page, 'Connect'));
 	await page.evaluate(() => { location.hash = '#projects'; });
-	await visible(button(page, 'Connect AI'));
+	await button(page,'New project').click();
+	await visible(button(page, 'Connect Codex'));
+});
+
+test('keeps four tabs, remembers the palette, and exposes disconnected and missing usage states', async (t) => {
+	let connected = false;
+	const { page, requests } = await dashboard(t, {
+		'GET /api/ai/status': () => json({ ...disconnected, connected, accountType: connected ? 'chatgpt' : undefined }),
+		'GET /api/ai/usage': () => json([{ limitId: 'codex', primary: { usedPercent: null } }])
+	}, { viewport: { width: 390, height: 844 } });
+	await page.routeWebSocket('**/api/overview/ws', socket => socket.send(JSON.stringify(overview)));
+	const violations = [];
+	page.on('console', msg => { if (msg.type() === 'error') violations.push(msg.text()); });
+	await page.goto(origin);
+	await visible(page.getByText('Disconnected', { exact: true }));
+	assert.deepEqual(await page.getByRole('navigation').getByRole('link').allTextContents().then(labels => labels.map(s => s.trim())),
+		['Dashboard', 'Processes', 'Projects', 'Codex']);
+	assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), 'dark');
+	assert.equal(requests.some(req => req.key === 'GET /api/ai/usage'), false);
+	await button(page, 'Switch to light theme').click();
+	await page.getByRole('link', { name: 'Connect Codex' }).click();
+	await visible(heading(page, 'Personal Codex'));
+	connected = true;
+	await page.reload();
+	await visible(page.getByText('Usage unavailable', { exact: true }));
+	assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), 'light');
+	assert.equal(await page.getByRole('progressbar').count(), 0);
+	assert.equal(await page.getByText(/daily token totals are unavailable/).count(), 1);
+	await button(page, session.username).click();
+	await page.keyboard.press('Escape');
+	await page.getByRole('dialog').waitFor({ state:'hidden' });
+	assert.equal(await button(page, session.username).evaluate(el => el === document.activeElement), true);
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+	assert.deepEqual(violations, []);
+});
+
+test('uses collection times across repeated socket frames and rejects counter resets', async (t) => {
+	const now = Date.now();
+	const sample = (offset, networkReceived) => ({ ...overview, sampledAt: new Date(now+offset).toISOString(), networkReceived });
+	const { page } = await dashboard(t, { 'GET /api/overview': () => json(sample(-15000, 400)) });
+	let stream;
+	await page.routeWebSocket('**/api/overview/ws', socket => {
+		stream = socket;
+		socket.send(JSON.stringify(sample(-15000, 400)));
+	});
+	await page.goto(origin);
+	await visible(page.getByText('Online', { exact:true }));
+	const network = page.locator('.stats .card').last();
+	await visible(network.getByText('—', {exact:true}));
+	stream.send(JSON.stringify(sample(0, 15760)));
+	await visible(network.getByText('1 KiB/s', {exact:true}));
+	stream.send(JSON.stringify(sample(0, 15760)));
+	stream.send(JSON.stringify(sample(15000, 5)));
+	await visible(network.getByText('—',{ exact:true }));
+	assert.equal(await network.locator('svg.graph').count(), 0);
+});
+
+test('routes a project brief to review without submitting a chat or creating files', async (t) => {
+	const { page,requests } = await dashboard(t,{
+		'GET /api/ai/status': () => json({ ...disconnected, connected:true, accountType:'apiKey' }),
+		'GET /api/projects': () => json([]),
+		'GET /api/projects/capabilities': () => json({ ai:true, empty:true }),
+		'GET /api/projects/discover': () => json([])
+	});
+	await page.routeWebSocket('**/api/overview/ws', socket => socket.send(JSON.stringify(overview)));
+	await page.goto(origin);
+	const brief = 'Build an app for reviewing status updates.';
+	const composer = page.getByLabel('Message to assistant');
+	await composer.fill(brief);
+	await composer.press('Enter');
+	await visible(heading(page, 'New project'));
+	assert.equal(await page.getByLabel('What should the project do?').inputValue(), brief);
+	assert.equal(requests.some(req => req.key.startsWith('POST ')), false);
+});
+
+test('limits Fix with AI to a matching managed unit, handles observe-only and expired plans', async (t) => {
+	const unit = {kind:'systemd', name:'example.service', status:'failed', manageable:true};
+	const other = {...unit, name:'other.service', manageable:false};
+	let attempts = 0;
+	const {page,requests} = await dashboard(t,{
+		'GET /api/ai/status': () => json({...disconnected,connected:true,accountType:'apiKey'}),
+		'GET /api/services': () => json([unit,other]),
+		'GET /api/projects/inventory': () => json([{...other, manageable:true,ports:['127.0.0.1:7777']}]),
+		'GET /api/incidents': () => json([unit,other].map((item,i) => ({id:'i'+i, service:item.name,status:'active'}))),
+		'POST /api/incidents/i0/recovery': () => json({incidentId:'i0',service:unit.name,observedStatus:'failed',diagnosis:'Inspect configuration.',
+			...(++attempts===1 ? {action:'observe'} : {action:'restart',id:'expired',expiresAt:new Date(Date.now()-5000).toISOString()})})
+	});
+	await page.goto(origin+'/#processes');
+	await button(page,'Fix with AI').click();
+	await visible(page.getByText('Recommended action is to observe the service.'));
+	assert.equal(await button(page,'Approve restart').count(),0);
+	await button(page,'Close').click();
+	await button(page,'Fix with AI').click();
+	await visible(page.getByText('This restart plan has expired.'));
+	assert.equal(await button(page,'Approve restart').count(),0);
+	await button(page,'Cancel').click();
+	await page.getByLabel('Search processes').fill('7777');
+	assert.equal(await page.getByRole('row').count(),2);
+	assert.equal(await button(page,'Fix with AI').count(),0);
+	const posts = requests.filter(req => req.key.startsWith('POST '));
+	assert.equal(posts.length,2);
+	for (const req of posts) {
+		assert.equal(req.key,'POST /api/incidents/i0/recovery');
+		assert.equal(req.csrf,session.csrf);
+		assert.deepEqual(JSON.parse(req.body),{diagnose:true});
+	}
+});
+
+test('keeps Compose source-only and switches from the brief to public Git without sending a request', async t => {
+	const compose = {id:'source',runtime:'compose',path:'source',name:'Compose source',createdAt:stamp};
+	const {page,requests} = await dashboard(t,{
+		'GET /api/ai/status': () => json({...disconnected,connected:true,accountType:'apiKey'}),
+		'GET /api/projects': () => json([compose]),
+		'GET /api/projects/source': () => json(compose),
+		'GET /api/projects/discover': () => json([]),
+		'GET /api/projects/capabilities': () => json({empty:true,import:true,clone:true,ai:true,workloads:true,domains:true,deploy:true})
+	}, {viewport:{width:390,height:844}});
+	await page.goto(origin+'/#projects');
+	await button(page,'New project').click();
+	await button(page,'Git clone').click();
+	await visible(page.getByLabel('HTTPS repository'));
+	await button(page,'Cancel').click();
+	await button(page,compose.name).click();
+	await visible(page.getByText(/separate Compose runtime/));
+	for(const label of ['Deployment','Environment','Domain']) assert.equal(await button(page,label).count(),0);
+	await visible(button(page,'Files'));
+	assert.equal(requests.some(req=>req.key.startsWith('POST ')),false);
 });

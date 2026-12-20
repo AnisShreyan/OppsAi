@@ -4,7 +4,7 @@
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 
-	let { incident, aiConnected, onclose, onverified }: { incident: Incident; aiConnected: boolean; onclose: () => void; onverified: () => void } = $props();
+	let { diagnose = false, incident, aiConnected, onclose, onverified }: { diagnose?: boolean; incident: Incident; aiConnected: boolean; onclose: () => void; onverified: () => void } = $props();
 
 	type Plan = {
 		id: string;
@@ -23,12 +23,13 @@
 	let diagnosis = $state('');
 	let failure = $state<Failure>();
 	let loading = $state(true);
+	let diagnosing = $state(false);
 	let approving = $state(false);
 	let expired = $state(false);
 	let evidence = $derived(Array.isArray(plan?.evidence) ? plan.evidence.slice(0, 20).join('\n').slice(0, 4000) : plan?.evidence?.slice(0, 4000));
 	const endpoint = () => '/incidents/' + encodeURIComponent(incident.id) + '/recovery';
 
-	onMount(() => { void review(); });
+	onMount(() => { void review(diagnose && aiConnected); });
 
 	$effect(() => {
 		if (!plan) return;
@@ -47,6 +48,7 @@
 
 	async function review(withDiagnosis = false) {
 		loading = true;
+		diagnosing = withDiagnosis;
 		failure = undefined;
 		plan = undefined;
 		diagnosis = '';
@@ -83,7 +85,7 @@
 		failure = undefined;
 		try {
 			const result = await api<Verified>(endpoint() + '/' + encodeURIComponent(reviewed.id) + '/approve', 'POST', { confirmed: true });
-			if (result.status !== 'verified' || result.service !== reviewed.service || !result.observedStatus ||
+			if (result.status !== 'verified' || result.service !== reviewed.service || !['active','running'].includes(result.observedStatus) ||
 				!Number.isFinite(Date.parse(result.verifiedAt))) {
 				throw new Error('The server did not verify recovery.');
 			}
@@ -100,7 +102,7 @@
 
 <Dialog open title="Review service restart" {onclose} locked={approving}>
 	{#if loading}
-		<p role="status" class="muted">Checking whether the service can be restarted…</p>
+		<p role="status" class="muted">{diagnosing ? 'Inspecting the unit and asking Codex for a diagnosis…' : 'Checking whether the service can be restarted…'}</p>
 	{:else if verified}
 		<p class="inline-notice" role="status">Restart verified for <strong>{verified.service}</strong>.</p>
 		<dl class="detail-list">

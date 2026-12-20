@@ -87,12 +87,13 @@
 	}
 
 	onMount(() => {
+		const palette = getComputedStyle(element);
 		terminal = new Terminal({
 			cursorBlink: true,
 			fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
 			fontSize: 13,
 			scrollback: 4000,
-			theme: { background: '#111815', foreground: '#e8f1e9', cursor: '#9bddb2', selectionBackground: '#285744' }
+			theme: { background: palette.getPropertyValue('--console').trim(), foreground: palette.getPropertyValue('--console-text').trim(), cursor: '#50dfa6', selectionBackground: '#285744' }
 		});
 		fit = new FitAddon();
 		terminal.loadAddon(fit);

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, errorMessage } from '../api';
+	import { api, errorMessage, formatDate } from '../api';
 	import Button from './ui/button.svelte';
 
 	type Domain = { host?: string; status: 'unconfigured' | 'dns-unverified' | 'pending' | 'verified'; expiresAt?: string };
@@ -47,6 +47,7 @@
 {#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 {#if domain}<p role="status">{status[domain.status]}</p>{/if}
 {#if domain?.status === 'verified' && domain.host}
+	{#if domain.expiresAt}<p>Certificate expires {formatDate(domain.expiresAt)}</p>{/if}
 	<p><a href={'https://' + domain.host} target="_blank" rel="noreferrer">{domain.host}</a></p>
 {/if}
 

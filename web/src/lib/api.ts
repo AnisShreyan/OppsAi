@@ -9,6 +9,12 @@ export type Settings = { dashboardName: string; onboarding: boolean; hostname: s
 export type SessionRecord = { id: string; createdAt: string; expiresAt: string; current: boolean };
 export type Audit = { action: string; target: string; outcome: string; at: string };
 export type Overview = {
+	sampledAt?: string | null;
+	logicalCPUs?: number;
+	ramTotal?: number | null;
+	ramUsed?: number | null;
+	diskTotal?: number | null;
+	diskUsed?: number | null;
 	hostname: string;
 	distribution: string;
 	uptimeSeconds: number | null;

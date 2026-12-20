@@ -1,5 +1,21 @@
 # Verification and progress
 
+## Single-VPS dashboard redesign · 2026-12-20
+
+The four primary views share theme tokens, navigation and existing authenticated handlers. The monitor samples every 15 seconds while the socket repeats snapshots every three seconds. The additive overview fields expose collection time, logical CPUs and byte counts. The frontend skips repeated timestamps and resets rate history across gaps or counter resets. The provider exposes allowance windows without per-turn input/output records or daily totals. Process inventory lacks per-process CPU and memory.
+
+| Command or check | Result on macOS ARM64 |
+| --- | --- |
+| `npm --prefix web ci` | Locked install passed with the optional fsevents script advisory. No vulnerabilities reported. |
+| `npm --prefix web run check`, `npm --prefix web run build` | Zero errors and warnings from Svelte. Static production build passed. |
+| `npm --prefix web test` | All 16 tests passed. Includes device login, streaming, CSRF rotation, terminal reconnect, file editing, project review, Compose restrictions, deployment cancellation, verified recovery, expiry, observe-only and restricted units. |
+| `node --test web/tests/visual.tmp.mjs` (temporary local comparison harness removed after QA) | Headless Chrome compared the local design-reference prototype and fixture-backed production build at 1440, 1024 and 390 px in both themes. Dashboard card bounds matched at 1440 px. Checked direct hash reloads and page width for primary and secondary views, including login. No page overflow or uncaught errors. Expected signed-out session 401s appeared in the console. Mobile usage remains accessible below the process and activity cards. |
+| `go test -tags frontend ./...`, `go vet -tags frontend ./...` | Passed. |
+| `go run -tags frontend /tmp/opps-embed.go`, `go build -tags frontend -o /tmp/oppsai-ui-check ./cmd/oppsai` | Temporary verifier checked CSP, theme script, all 14 referenced assets in web.FS and absence of prototype markers. Dashboard binary built successfully. |
+| `git diff --check`, `git status --short` | Reviewed changes and preserved existing .gitignore and docs/product-overview.md work. |
+
+Browser API and WebSocket tests used isolated fixtures. No live VPS, real credentials, paid inference, installer, service restart or deployment. Linux agent, systemd, real PTY, Podman and public TLS operations were not exercised live. Release status is unchanged.
+
 ## Bug fixes: agent capability, inventory, compose runtime and UI AI state · 2026-12-20
 
 | Command or check | Result |

@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { RefreshCw, RotateCw, Sparkles } from '@lucide/svelte';
-	import { api, errorMessage, formatDate, type Incident } from '../api';
+	import { api, errorMessage, formatDate, type Service, type Incident } from '../api';
+	import { recoveryTarget } from '../processes';
 	import Button from './ui/button.svelte';
 	import State from './state.svelte';
 	import Recovery from './incident-recovery.svelte';
 
 	let { onassist, aiConnected }: { onassist: (prompt: string) => void; aiConnected: boolean } = $props();
+	let units = $state<Service[]>([]);
 	let incidents = $state<Incident[]>([]);
+	let unavailable = $state(false);
 	let loading = $state(true);
 	let error = $state('');
 	let reviewing = $state<Incident>();
@@ -17,7 +20,10 @@
 		error = '';
 		loading = true;
 		try {
-			incidents = await api<Incident[]>('/incidents') ?? [];
+			const [list, services] = await Promise.all([api<Incident[]>('/incidents'),api<Service[]>('/services').catch(() => undefined)]);
+			incidents = list ?? [];
+			units = services ?? [];
+			unavailable = !services;
 		} catch (cause) {
 			error = errorMessage(cause);
 		} finally {
@@ -37,6 +43,7 @@
 </script>
 
 <div class="toolbar">
+	{#if unavailable}<p class="muted">Service management unavailable. Incidents are read-only.</p>{/if}
 	<Button class="push" onclick={load} disabled={loading}><RefreshCw size={16} /> Refresh</Button>
 </div>
 <State {loading} {error} empty={!incidents.length ? 'No incidents have been recorded.' : undefined} retry={load} />
@@ -50,7 +57,7 @@
 						<span class="status-pill">{incident.status}</span>
 					</div>
 					<div class="actions">
-						{#if incident.status === 'active' && incident.service}
+						{#if units.some(unit => recoveryTarget(unit,[incident]))}
 							<Button onclick={() => reviewing = incident}><RotateCw size={16} /> Review restart</Button>
 						{:else}
 							<Button onclick={() => onassist('Help diagnose incident ' + incident.title + '. Incident status: ' + incident.status + '. Suggest evidence to collect and recovery steps.')}><Sparkles size={16} /> Diagnose with AI</Button>
