@@ -100,6 +100,57 @@ PY
   echo "Open https://$domain/ and sign in with your dashboard account."
 }
 
+install_codex() {
+  set -euo pipefail
+  cd /
+  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+  unset TAR_OPTIONS
+  local config=/etc/oppsai/config.json binary digest name
+  [[ -f $config ]] && id oppsai >/dev/null || { echo 'Install OppsAi first.' >&2; exit 1; }
+  apt-get update
+  apt-get install -y bubblewrap python3
+  binary=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("codexBinary") or "")' "$config")
+  if [[ -z $binary ]]; then
+    binary=/usr/local/bin/codex
+    if [[ ! -e $binary && ! -L $binary && -x /usr/bin/codex ]]; then binary=/usr/bin/codex; fi
+  fi
+  if [[ $binary == /usr/local/bin/codex && ! -e $binary && ! -L $binary ]]; then
+    case $(uname -m) in
+      x86_64) name=codex-x86_64-unknown-linux-musl
+        digest=a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392 ;;
+      aarch64|arm64) name=codex-aarch64-unknown-linux-musl
+        digest=0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e ;;
+      *) exit 1 ;;
+    esac
+    umask 077
+    tmp=$(mktemp -d /var/tmp/oppsai-codex.XXXXXXXX)
+    trap 'rm -rf -- "$tmp"' EXIT
+    curl --disable -fSL --progress-bar --proto '=https' --proto-redir '=https' \
+      --connect-timeout 15 --retry 2 -o "$tmp/cli.tar.gz" \
+      "https://github.com/openai/codex/releases/download/rust-v0.172.0/$name.tar.gz"
+    printf '%s  %s\n' "$digest" "$tmp/cli.tar.gz" | sha256sum -c -
+    tar -xOzf "$tmp/cli.tar.gz" "$name" > "$tmp/codex"
+    install -o root -g root -m 0755 "$tmp/codex" "$binary"
+  fi
+  case "$binary" in
+    /home/*|/root/*|/run/user/*) echo 'ProtectHome hides this executable. Use a system-wide codexBinary path.' >&2; exit 1 ;;
+  esac
+  if [[ $binary != /* ]] || ! runuser -u oppsai -- "$binary" app-server --help >/dev/null; then
+    echo "Cannot start $binary as oppsai. Check codexBinary in $config and executable permissions." >&2
+    exit 1
+  fi
+  systemctl restart oppsai.service
+  for attempt in {1..15}; do
+    if runuser -u oppsai -- /usr/local/bin/oppsai doctor --config "$config"; then
+      echo "Codex App Server command available at $binary. Refresh the dashboard and reconnect."
+      return
+    fi
+    sleep 1
+  done
+  echo 'Dashboard health check failed. Inspect journalctl -u oppsai.service.' >&2
+  exit 1
+}
+
 main() {
   local archive=oppsai_0.1.0-alpha_linux_test.tar.gz
   local digest=ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e
@@ -110,8 +161,8 @@ main() {
   unset TAR_OPTIONS
   umask 077
   case "${1:-}" in
-    ''|--verify-only) ;;
-    *) echo 'Usage: bash get-oppsai.sh [--verify-only]' >&2; exit 2 ;;
+    ''|--verify-only|--codex-only) ;;
+    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only]' >&2; exit 2 ;;
   esac
   echo 'OppsAi v0.1.0-alpha | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
@@ -133,6 +184,12 @@ main() {
   for tool in curl openssl sha256sum tar gzip awk grep mktemp "${elevate[@]}"; do
     command -v "$tool" >/dev/null || { echo "Missing $tool. Follow Prepare the Linux host in the README." >&2; exit 1; }
   done
+  local codex_setup answer
+  codex_setup="$(declare -f install_codex); install_codex"
+  if [[ ${1:-} == --codex-only ]]; then
+    "${elevate[@]}" bash -c "$codex_setup"
+    return
+  fi
   work=$(mktemp -d /tmp/oppsai.XXXXXXXXXX)
   trap 'rm -rf -- "$work"' EXIT
   cd "$work"
@@ -162,6 +219,10 @@ main() {
       echo 'Please enter your username again and choose a valid password.'
     fi
   done
+  read -rp 'Install Codex CLI and bubblewrap for the optional assistant? [y/N] ' answer
+  if [[ ${answer,,} == y || ${answer,,} == yes ]]; then
+    "${elevate[@]}" bash -c "$codex_setup" || echo 'Codex setup failed. Retry with --codex-only.' >&2
+  fi
   echo 'Nginx HTTPS setup requires a DNS name pointing to this VPS and public ports 80 and 443.'
   echo 'This installs Nginx and Certbot and requests a public certificate from Let’s Encrypt.'
   while true; do
