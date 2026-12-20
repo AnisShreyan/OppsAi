@@ -8,10 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -206,7 +204,7 @@ func (h DomainHandler) ready(ctx context.Context, id, runtime string) bool {
 // Gateway serves only the project selected by the protected Caddy route.
 func (h DomainHandler) Gateway() http.Handler {
 	lookupSlots := make(chan struct{}, 8)
-	transport := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 15 * time.Second, MaxResponseHeaderBytes: 64 << 10}
+	transport := newWorkloadProxyTransport()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(platform.DomainProjectHeader)
 		if !projectIDPattern.MatchString(id) || !h.allowed(strings.ToLower(r.Host)) {
@@ -261,26 +259,10 @@ func (h DomainHandler) Gateway() http.Handler {
 			h.Deployment.serveStatic(w, r, id, strings.TrimPrefix(r.URL.Path, "/"), true)
 			return
 		}
-		port := strconv.Itoa(result.Port)
-		if !result.Running || result.Port < 1024 || result.Port > 65535 ||
-			slices.ContainsFunc(h.ExcludedListeners, func(listener string) bool {
-				_, excluded, _ := net.SplitHostPort(listener)
-				return excluded == port
-			}) {
+		if !allowedWorkloadPort(result.Port, result.Running, h.ExcludedListeners) {
 			http.Error(w, "project unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		proxy := httputil.ReverseProxy{
-			Transport: transport,
-			Rewrite: func(p *httputil.ProxyRequest) {
-				p.Out.URL.Scheme = "http"
-				p.Out.URL.Host = "127.0.0.1:" + port
-				p.Out.Header.Del(platform.DomainProjectHeader)
-				p.Out.Header.Del(platform.DomainProofHeader)
-				p.Out.Header.Set("X-Forwarded-Host", p.In.Host)
-				p.Out.Header.Set("X-Forwarded-Proto", "https")
-			},
-		}
-		proxy.ServeHTTP(w, r)
+		serveWorkloadReverseProxy(w, r, transport, result.Port, "https")
 	})
 }

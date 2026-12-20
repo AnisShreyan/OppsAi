@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { ExternalLink, RefreshCw, RotateCcw, Upload } from '@lucide/svelte';
-	import { api, errorMessage } from '../api';
+	import { api, errorMessage, safeLiveURL } from '../api';
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 	import State from './state.svelte';
@@ -15,17 +15,22 @@
 	let confirming = $state<Action>();
 	let error = $state('');
 	let notice = $state('');
+	let originHost = $state('');
 	let originHostname = $state('');
 	const endpoint = $derived('/projects/' + encodeURIComponent(projectId) + '/deployment');
-	const publishedURL = $derived(trustedURL(deployment?.url, originHostname, projectId));
+	const publishedURL = $derived(trustedURL(deployment?.url, originHost, originHostname, projectId));
 
-	function trustedURL(value: string | undefined, dashboardHostname: string, id: string | number) {
-		if (!value || !dashboardHostname) return;
+	function trustedURL(
+		value: string | undefined,
+		dashboardHost: string,
+		dashboardHostname: string,
+		id: string | number
+	) {
+		const safe = safeLiveURL(value, { host: dashboardHost, hostname: dashboardHostname });
+		if (!safe) return;
 		try {
-			const url = new URL(value);
-			if (url.protocol === 'https:' && url.hostname.replace(/\.$/, '') !== dashboardHostname.replace(/\.$/, '') &&
-				!url.username && !url.password && !url.search && !url.hash &&
-				url.pathname === '/p/' + encodeURIComponent(id) + '/') {
+			const url = new URL(safe);
+			if (!url.search && !url.hash && url.pathname === '/p/' + encodeURIComponent(id) + '/') {
 				return url.href;
 			}
 		} catch {
@@ -48,6 +53,7 @@
 	}
 
 	onMount(() => {
+		originHost = window.location.host;
 		originHostname = window.location.hostname;
 		void load();
 	});

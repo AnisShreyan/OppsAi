@@ -58,13 +58,30 @@ type personalLogin struct {
 	done    chan struct{}
 }
 
+type TokenUsage struct {
+	InputTokens           int64  `json:"inputTokens"`
+	CachedInputTokens     int64  `json:"cachedInputTokens"`
+	OutputTokens          int64  `json:"outputTokens"`
+	ReasoningOutputTokens int64  `json:"reasoningOutputTokens"`
+	TotalTokens           int64  `json:"totalTokens"`
+	ModelContextWindow    *int64 `json:"modelContextWindow,omitempty"`
+}
+
+type TurnOptions struct {
+	Prompt   string
+	ThreadID string
+	Model    string
+	Effort   string
+}
+
 type Event struct {
-	Type     string `json:"type"`
-	ThreadID string `json:"threadId,omitempty"`
-	Text     string `json:"text,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Status   string `json:"status,omitempty"`
-	Message  string `json:"message,omitempty"`
+	Type     string      `json:"type"`
+	ThreadID string      `json:"threadId,omitempty"`
+	Text     string      `json:"text,omitempty"`
+	Name     string      `json:"name,omitempty"`
+	Status   string      `json:"status,omitempty"`
+	Message  string      `json:"message,omitempty"`
+	Usage    *TokenUsage `json:"usage,omitempty"`
 }
 
 type Codex struct {
@@ -96,7 +113,21 @@ var (
 	errPersonalReply = errors.New("Codex returned an invalid ChatGPT sign-in challenge")
 	errAuthCleanup   = errors.New("could not clear stored Codex credentials")
 	deviceCode       = regexp.MustCompile(`^[A-Za-z0-9-]{1,32}$`)
+	modelPattern     = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
 )
+
+func ValidModel(model string) bool {
+	return model == "" || modelPattern.MatchString(model)
+}
+
+func ValidEffort(effort string) bool {
+	switch effort {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh":
+		return true
+	default:
+		return false
+	}
+}
 
 func ResolveBinary(configured string) string {
 	if configured != "" {
@@ -479,10 +510,17 @@ func (c *Codex) Cancel() {
 }
 
 func (c *Codex) Turn(parent context.Context, prompt, thread string, emit func(Event) error) error {
-	return c.turn(parent, prompt, thread, nil, nil, true, emit)
+	return c.TurnWithOptions(parent, TurnOptions{Prompt: prompt, ThreadID: thread}, emit)
 }
 
-func (c *Codex) turn(parent context.Context, prompt, thread string, schema any, final *string, diagnostics bool, emit func(Event) error) error {
+func (c *Codex) TurnWithOptions(parent context.Context, opts TurnOptions, emit func(Event) error) error {
+	return c.turn(parent, opts.Prompt, opts.ThreadID, opts.Model, opts.Effort, nil, nil, true, emit)
+}
+
+func (c *Codex) turn(parent context.Context, prompt, thread, model, effort string, schema any, final *string, diagnostics bool, emit func(Event) error) error {
+	if !ValidModel(model) || !ValidEffort(effort) {
+		return errors.New("invalid model or reasoning effort")
+	}
 	c.mu.Lock()
 	if c.turnDone != nil {
 		c.mu.Unlock()
@@ -556,6 +594,12 @@ func (c *Codex) turn(parent context.Context, prompt, thread string, schema any, 
 		"threadId": thread, "cwd": c.Directory, "approvalPolicy": "never",
 		"permissions": diagnosticPermissions, "runtimeWorkspaceRoots": []string{c.Directory},
 		"input": []map[string]string{{"type": "text", "text": prompt}},
+	}
+	if model != "" {
+		params["model"] = model
+	}
+	if effort != "" {
+		params["effort"] = effort
 	}
 	if schema != nil {
 		params["outputSchema"] = schema
@@ -632,6 +676,15 @@ func (c *Codex) turn(parent context.Context, prompt, thread string, schema any, 
 			if final != nil && turn != "" && data.TurnID == turn && data.Item.Type == "agentMessage" {
 				*final = data.Item.Text
 			}
+		case "thread/tokenUsage/updated":
+			if turn != "" && data.TurnID == turn && data.TokenUsage != nil {
+				usage := data.TokenUsage.Last
+				usage.ModelContextWindow = data.TokenUsage.ModelContextWindow
+				if err := emit(Event{Type: "usage", Usage: &usage}); err != nil {
+					c.interrupt(p, thread, turn)
+					return err
+				}
+			}
 		case "turn/completed":
 			if turn == "" || data.Turn.ID != turn {
 				continue
@@ -673,6 +726,10 @@ type turnNotification struct {
 	ThreadID, TurnID, Delta string
 	Turn                    turnStatus
 	Item                    struct{ Type, Text string }
+	TokenUsage              *struct {
+		Last               TokenUsage `json:"last"`
+		ModelContextWindow *int64     `json:"modelContextWindow"`
+	} `json:"tokenUsage"`
 }
 
 func codexErrorKind(raw json.RawMessage) string {
@@ -769,6 +826,7 @@ type Handler struct {
 func (h Handler) Routes(router chi.Router) {
 	router.Get("/ai/status", h.status)
 	router.Get("/ai/usage", h.usage)
+	router.Get("/ai/models", h.models)
 	router.Post("/ai/connect", h.connect)
 	router.Post("/ai/personal/start", h.startPersonal)
 	router.Post("/ai/personal/cancel", h.cancelPersonal)
@@ -840,12 +898,13 @@ func (h Handler) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) turn(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Prompt, ThreadID string }
+	var input struct{ Prompt, ThreadID, Model, Effort string }
 	if !api.Decode(w, r, &input) {
 		return
 	}
-	if strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 16000 || len(input.ThreadID) > 128 {
-		api.Error(w, http.StatusBadRequest, "enter a prompt up to 16000 bytes")
+	if strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 16000 || len(input.ThreadID) > 128 ||
+		!ValidModel(input.Model) || !ValidEffort(input.Effort) {
+		api.Error(w, http.StatusBadRequest, "enter a prompt up to 16000 bytes and a valid model")
 		return
 	}
 	if !h.Provider.Connected() {
@@ -865,7 +924,17 @@ func (h Handler) turn(w http.ResponseWriter, r *http.Request) {
 		return control.Flush()
 	}
 	defer control.SetWriteDeadline(time.Time{})
-	if err := h.Provider.Turn(r.Context(), input.Prompt, input.ThreadID, emit); err != nil {
+	var err error
+	if runner, ok := h.Provider.(interface {
+		TurnWithOptions(context.Context, TurnOptions, func(Event) error) error
+	}); ok {
+		err = runner.TurnWithOptions(r.Context(), TurnOptions{
+			Prompt: input.Prompt, ThreadID: input.ThreadID, Model: input.Model, Effort: input.Effort,
+		}, emit)
+	} else {
+		err = h.Provider.Turn(r.Context(), input.Prompt, input.ThreadID, emit)
+	}
+	if err != nil {
 		message := err.Error()
 		if errors.Is(err, context.Canceled) {
 			message = "Assistant turn cancelled."

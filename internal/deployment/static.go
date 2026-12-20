@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"context"
 	"mime"
 	"net/http"
 	"net/url"
@@ -8,29 +9,77 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/AnisShreyan/OppsAi/internal/platform"
 )
 
-// Static is the asset-only handler for a separate listener.
-// Its configured external Host is required, including a port when configured.
+// Static is the public/local project listener handler for static snapshots
+// and, on loopback localhost origins, <project-id>.localhost subdomain routing.
 func (h Handler) Static(dashboardOrigin string) http.Handler {
 	if err := h.Validate(dashboardOrigin); err != nil {
 		return http.NotFoundHandler()
 	}
 	origin, configErr := staticOriginURL(h.Origin)
+	allowSubdomain := configErr == nil && origin.Scheme == "http" && strings.EqualFold(origin.Hostname(), "localhost")
+	subdomainSuffix := "." + strings.ToLower(origin.Host)
+	transport := newWorkloadProxyTransport()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if configErr != nil || !strings.EqualFold(r.Host, origin.Host) ||
-			!strings.HasPrefix(r.URL.Path, "/p/") || encodedSeparator(r.URL.RawPath) {
+		if configErr != nil || encodedSeparator(r.URL.RawPath) {
 			http.NotFound(w, r)
 			return
 		}
-		relative := strings.TrimPrefix(r.URL.Path, "/p/")
-		id, name, hasSlash := strings.Cut(relative, "/")
-		if !projectIDPattern.MatchString(id) {
-			http.NotFound(w, r)
+		if strings.EqualFold(r.Host, origin.Host) {
+			if !strings.HasPrefix(r.URL.Path, "/p/") {
+				http.NotFound(w, r)
+				return
+			}
+			relative := strings.TrimPrefix(r.URL.Path, "/p/")
+			id, name, hasSlash := strings.Cut(relative, "/")
+			if !projectIDPattern.MatchString(id) {
+				http.NotFound(w, r)
+				return
+			}
+			h.serveStatic(w, r, id, name, hasSlash)
 			return
 		}
-		h.serveStatic(w, r, id, name, hasSlash)
+		if allowSubdomain && strings.HasSuffix(strings.ToLower(r.Host), subdomainSuffix) {
+			rawID := r.Host[:len(r.Host)-len(subdomainSuffix)]
+			if projectIDPattern.MatchString(rawID) {
+				h.serveSubdomainProject(w, r, rawID, transport)
+				return
+			}
+		}
+		http.NotFound(w, r)
 	})
+}
+
+func (h Handler) serveSubdomainProject(w http.ResponseWriter, r *http.Request, rawID string, transport *http.Transport) {
+	if h.DB == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	var id, runtime string
+	if err := h.DB.QueryRowContext(ctx, "SELECT id, runtime FROM projects WHERE lower(id)=?", strings.ToLower(rawID)).Scan(&id, &runtime); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if runtime == "static" {
+		h.serveStatic(w, r, id, strings.TrimPrefix(r.URL.Path, "/"), true)
+		return
+	}
+	if h.Workloads == nil {
+		http.Error(w, "project unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	result, err := h.Workloads.Workload(ctx, platform.WorkloadRequest{Action: "endpoint", ID: id})
+	if err != nil || !allowedWorkloadPort(result.Port, result.Running, h.ExcludedListeners) {
+		http.Error(w, "project unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	serveWorkloadReverseProxy(w, r, transport, result.Port, "http")
 }
 
 func (h Handler) serveStatic(w http.ResponseWriter, r *http.Request, id, name string, hasSlash bool) {

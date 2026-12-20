@@ -1,5 +1,67 @@
 # Verification and progress
 
+## Build request alignment · 2026-12-20
+
+`npm --prefix web run check`, `npm --prefix web run build` and `npm --prefix web run test` passed on macOS. A temporary Playwright fixture run with `node --test --test-name-pattern="builds inside" web/tests/align-preview.mjs` verified the light theme at 1440 and 390 pixels using sample model descriptions. The fixture was removed after screenshot review.
+
+## Persistent hybrid project retrieval · 2026-12-20
+
+SQLite stores the project snapshot and embeddings. Preview and build use BM25 plus cosine ranking, with local random indexing by default and optional loopback model inference.
+
+- `go test -tags frontend ./...` and `go vet -tags frontend ./...` passed on macOS.
+- `go test -tags frontend ./internal/projects -run TestPersistentHybridIndex -count=5` passed. The test covers database reopen, vector reuse, edits, deletion, local co-occurrence search and provider fallback using a mock HTTP service. Live pretrained inference was not exercised.
+- `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web run test` and `git diff --check` passed with zero Svelte diagnostics and 17 passing tests.
+
+## Build with Codex retrieval workbench · 2026-12-20
+
+The build view now puts workspace retrieval beside the build request, shows the excerpts sent to Codex with each proposal, and exposes current file contents during review. Retrieval uses the existing keyword index and project APIs.
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web run check` | Passed with zero Svelte diagnostics. |
+| `npm --prefix web run build` | Passed. |
+| `npm --prefix web run test` | All 17 tests passed. The project build test covers request-based previews, query overrides, proposal sources, and apply. |
+| `git diff --check` | Passed. |
+
+The browser test used mocked project and Codex API responses on macOS. No release status change was performed.
+
+## Universal AI-built service deployment and loopback subdomain routing · 2026-12-20
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web run check` and `npm --prefix web run build` | Passed on macOS ARM64 with 0 Svelte diagnostics. |
+| `npm --prefix web run test` | All 17 Playwright tests passed outside the sandbox, verifying subdomain `http://<id>.localhost:18089/` URLs in `Build with Codex` and the workload `Deployment` view. |
+| `go vet -tags frontend ./...` | Passed on macOS ARM64 with no diagnostics. |
+| `go test -count=1 -tags frontend ./...` | Passed across all Go packages on macOS ARM64 outside the sandbox, including `TestAutoDeployWorkloadsAndDeploymentURL` (`node`, `go`, `python`, `rust`, `php`, `docker`, `stack`). |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c ./internal/deployment` executed inside `oppsai-local` | Passed all 6 Linux `internal/deployment` tests, including `TestLoopbackStaticOriginAndAutoDeploy` (static and reverse-proxied API subdomain routing + excluded listener guard). |
+| `oppsai-local` workload runner & Podman rollout | Installed `podman`, `dbus-user-session`, `uidmap`, `slirp4netns`, `fuse-overlayfs`; provisioned `oppsai-deploy` (UID 1001) with cgroup v2 delegation and `oppsai-podman.service` (`vfs` storage driver for nested-Docker compatibility); verified rootless Podman port publish (`HTTP 200`); updated `oppsai` and `oppsai-agent` binaries plus `oppsai-agent.service.d/workload.conf`; verified `--workload-worker` `capabilities`, bind-mounted user bus inside `oppsai-agent`, and `http://127.0.0.1:18088/` returning `200`. |
+
+Compose projects (`compose.yaml`) intentionally remain source-only to preserve isolation guarantees, while `buildProject` instructs Codex to target deployable single-service `Dockerfile` apps, `static` sites, or `oppsai-stack.json` multi-service stacks; `npm --prefix web ci` was skipped because locked dependencies were unchanged. No release status change was performed.
+
+## Immediate AI live URL deployment and loopback static hosting · 2026-12-20
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web run check` and `npm --prefix web run build` | Passed on macOS ARM64 with 0 Svelte diagnostics. |
+| `npm --prefix web run test` | All 17 Playwright tests passed outside the command sandbox, including immediate `liveUrl` rendering after `POST /api/projects/draft/save` and `POST /api/projects/{id}/build/apply`. |
+| `go vet -tags frontend ./...` | Passed on macOS ARM64 with no diagnostics. |
+| `go test -count=1 -tags frontend ./...` | Passed across all Go packages on macOS ARM64 outside the sandbox (required for loopback listeners in `internal/monitoring` and `internal/ssl`), including `TestValidateStaticOriginLoopbackAndHTTPS`, `TestStaticOriginURLAcceptsLoopbackHTTP`, `TestAutoDeploySkipsWhenUnavailable`, and `TestApplyBuildAutoDeployReturnsLiveURLAndNonFatalError`. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c ./internal/deployment` executed inside `oppsai-local` | Passed all 5 deployment tests on Linux ARM64, including `TestLoopbackStaticOriginAndAutoDeploy` (snapshot deploy + serving `/p/{id}/` strictly on the loopback static origin). |
+| `oppsai-local` live container rollout | Built `linux/arm64` binary into `/usr/local/lib/oppsai/current/oppsai`, configured `staticListen: "127.0.0.1:8089"` and `staticOrigin: "http://localhost:18089"`, added `oppsai-docker-static-port.service`, republished port `127.0.0.1:18089:18089`, confirmed all four systemd units active, and verified `http://127.0.0.1:18088/` returns `200` and `http://localhost:18089/p/...` reaches the static listener. |
+
+Auto-deploy on AI draft save and build apply runs without requiring a separate deploy click when static hosting or workload runtime support is configured; `npm --prefix web ci` was skipped because locked dependencies were unchanged. No release status change was performed.
+
+## In-project RAG, Codex model selection and Build with Codex · 2026-12-20
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web run check` and `npm --prefix web run build` | Passed on macOS ARM64 with 0 Svelte diagnostics. |
+| `npm --prefix web run test` | All 17 Playwright tests passed outside the command sandbox, including the new in-project RAG context, model selector, ChatGPT usage limits, and review-and-apply build flow. |
+| `go test -count=1 -tags frontend ./...` and `go vet -tags frontend ./...` | All Go test packages passed on macOS ARM64 outside the sandbox (required for loopback listeners in `internal/monitoring` and `internal/ssl`), including `TestCodexModelsAndSelectedTurn`, `TestRAGIndexingExcludesSecretsAndRanksMatches`, and `TestProjectBuildReviewAndApply`. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags frontend ./cmd/oppsai`, `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./cmd/oppsai-agent`, and `GOOS=linux GOARCH=arm64 go vet -tags frontend ./...` | Passed on macOS ARM64 (Go reported the read-only module stat cache). |
+
+Live Codex `model/list` and `thread/tokenUsage/updated` behavior against OpenAI servers was exercised with the mock App Server in unit/Playwright tests; live account inference remains subject to an active ChatGPT or API key connection on the Linux container. No release status change was performed.
+
 ## Single-VPS dashboard redesign · 2026-12-20
 
 The four primary views share theme tokens, navigation and existing authenticated handlers. The monitor samples every 15 seconds while the socket repeats snapshots every three seconds. The additive overview fields expose collection time, logical CPUs and byte counts. The frontend skips repeated timestamps and resets rate history across gaps or counter resets. The provider exposes allowance windows without per-turn input/output records or daily totals. Process inventory lacks per-process CPU and memory.

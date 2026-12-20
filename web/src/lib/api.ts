@@ -32,8 +32,51 @@ export type Service = { name: string; status: string; pid?: number; enabled?: bo
 export type InventoryItem = Service & { projectPath?: string; stack?: string; ports?: string[] };
 export type CodexWindow = { usedPercent: number | null; windowDurationMins: number | null; resetsAt: number | null };
 export type CodexBucket = { limitId: string; limitName?: string; primary?: CodexWindow; secondary?: CodexWindow };
+export type CodexModel = {
+	id: string;
+	model: string;
+	displayName: string;
+	description: string;
+	isDefault: boolean;
+	defaultReasoningEffort?: string;
+	supportedReasoningEfforts?: { reasoningEffort: string; description: string }[];
+};
+export type RAGChunk = { path: string; startLine: number; endLine: number; score: number; snippet: string };
+export type RAGResult = {
+	searchMode?: 'hybrid-local' | 'hybrid-model' | 'keyword-fallback';
+	indexedFiles: number;
+	totalBytes: number;
+	totalChunks: number;
+	truncated: boolean;
+	query: string;
+	chunks: RAGChunk[];
+};
+export type BuildUsage = {
+	inputTokens: number;
+	cachedInputTokens: number;
+	outputTokens: number;
+	reasoningOutputTokens: number;
+	totalTokens: number;
+	modelContextWindow?: number | null;
+};
+export type BuildFile = {
+	path: string;
+	action: 'upsert' | 'delete';
+	content: string;
+	status?: 'create' | 'update' | 'delete';
+	currentContent?: string;
+};
+export type ProjectBuildResponse = {
+	searchMode?: RAGResult['searchMode'];
+	summary: string;
+	model?: string;
+	usage?: BuildUsage | null;
+	context: RAGChunk[];
+	files: BuildFile[];
+};
+export type ProjectApplyResponse = { applied: number; runtime: string; files: string[]; liveUrl?: string; deployError?: string };
 export type ProjectSummary = { name: string; path: string; runtime: string };
-export type Project = ProjectSummary & { id: string | number; createdAt: string };
+export type Project = ProjectSummary & { id: string | number; createdAt: string; liveUrl?: string; deployError?: string };
 export type Incident = { id: string; title: string; severity: string; status: string; summary: string; firstSeen: string; lastSeen: string; service?: string };
 export type PendingAILogin = { verificationUrl: string; userCode: string };
 export type AIStatus = {
@@ -110,4 +153,42 @@ export function formatDate(value: string) {
 
 export function pathParam(path: string) {
 	return '?path=' + encodeURIComponent(path);
+}
+
+function isLoopbackHost(hostname: string): boolean {
+	return (
+		hostname === 'localhost' ||
+		hostname.endsWith('.localhost') ||
+		hostname === '127.0.0.1' ||
+		hostname === '::1' ||
+		hostname === '[::1]'
+	);
+}
+
+export function safeLiveURL(
+	value: string | undefined,
+	dashboardLocation?: { host: string; hostname: string }
+): string | undefined {
+	if (!value) return undefined;
+	const location =
+		dashboardLocation ??
+		(typeof window !== 'undefined'
+			? { host: window.location.host, hostname: window.location.hostname }
+			: undefined);
+	if (!location?.host) return undefined;
+	try {
+		const url = new URL(value);
+		if (url.username || url.password) return undefined;
+		const hostClean = url.hostname.replace(/\.$/, '').toLowerCase();
+		const dashboardHostClean = location.hostname.replace(/\.$/, '').toLowerCase();
+		if (url.protocol === 'https:') {
+			return hostClean !== dashboardHostClean ? url.href : undefined;
+		}
+		if (url.protocol === 'http:' && isLoopbackHost(hostClean) && url.port) {
+			return url.host.toLowerCase() !== location.host.toLowerCase() ? url.href : undefined;
+		}
+		return undefined;
+	} catch {
+		return undefined;
+	}
 }

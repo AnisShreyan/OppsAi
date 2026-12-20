@@ -26,8 +26,9 @@ var builtinRecipes = map[string]string{
 	"node": `FROM docker.io/library/node:24-bookworm-slim
 WORKDIR /app
 COPY . .
-RUN npm ci --omit=dev
-CMD ["npm", "start"]
+RUN if [ -f package-lock.json ]; then npm ci --omit=dev; elif [ -f package.json ]; then npm install --omit=dev; fi && chmod -R a+rX /app
+ENV HOME=/tmp
+CMD ["sh", "-c", "if node -e 'const p=require(\"./package.json\"); process.exit(p.scripts&&p.scripts.start?0:1)' 2>/dev/null; then exec npm start; fi; for f in server.js index.js app.js main.js; do if [ -f \"$f\" ]; then exec node \"$f\"; fi; done; echo 'No start script or JS entrypoint found' >&2; exit 1"]
 `,
 	"go": `FROM docker.io/library/golang:1.27 AS build
 WORKDIR /src
@@ -40,9 +41,24 @@ ENTRYPOINT ["/app"]
 	"python": `FROM docker.io/library/python:3.13-slim
 WORKDIR /app
 COPY . .
-RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; fi
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-CMD ["python", "app.py"]
+RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; elif [ -f pyproject.toml ]; then pip install --no-cache-dir .; fi && chmod -R a+rX /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
+CMD ["sh", "-c", "for f in app.py main.py server.py; do if [ -f \"$f\" ]; then if command -v uvicorn >/dev/null 2>&1 && grep -qE '(FastAPI|ASGI|Starlette)' \"$f\" 2>/dev/null && ! grep -q '__main__' \"$f\" 2>/dev/null; then exec uvicorn \"${f%.py}:app\" --host 0.0.0.0 --port \"${PORT:-8080}\"; fi; exec python3 \"$f\"; fi; done; echo 'No app.py, main.py, or server.py found' >&2; exit 1"]
+`,
+	"rust": `FROM docker.io/library/rust:1.83-slim AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release && bin=$(find target/release -maxdepth 1 -type f -executable | head -n 1) && cp "$bin" /app
+FROM docker.io/library/debian:trixie-slim
+COPY --from=build /app /app
+ENTRYPOINT ["/app"]
+`,
+	"php": `FROM docker.io/library/php:8.3-cli
+WORKDIR /app
+COPY . .
+RUN chmod -R a+rX /app
+ENV HOME=/tmp
+CMD ["sh", "-c", "exec php -S 0.0.0.0:${PORT:-8080}"]
 `,
 }
 
@@ -243,9 +259,10 @@ func (e workloadEngine) deploy(ctx context.Context, request platform.WorkloadReq
 	if err := copySourceTree(ctx, e.workspace, request.Folder, stage, true); err != nil {
 		return current, errors.Join(platform.ErrWorkloadInvalid, err)
 	}
-	// Keep the generated recipe outside the user's context and leave any project Dockerfile intact.
+	// Prefer the project's Dockerfile when present; otherwise use the runtime's default recipe.
 	recipe := filepath.Join(stage, "Dockerfile")
-	if body, ok := builtinRecipes[request.Config.Runtime]; ok {
+	if info, statErr := os.Lstat(recipe); statErr == nil && info.Mode().IsRegular() {
+	} else if body, ok := builtinRecipes[request.Config.Runtime]; ok {
 		file, err := os.CreateTemp(directory, ".recipe-")
 		if err != nil {
 			return current, err
@@ -256,7 +273,7 @@ func (e workloadEngine) deploy(ctx context.Context, request platform.WorkloadReq
 		if err := errors.Join(writeErr, file.Close()); err != nil {
 			return current, err
 		}
-	} else if info, err := os.Lstat(recipe); err != nil || !info.Mode().IsRegular() {
+	} else {
 		return current, platform.ErrWorkloadInvalid
 	}
 	if err := makeContainerSourceReadable(stage); err != nil {

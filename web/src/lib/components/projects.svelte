@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ArrowLeft, Folder, FolderOpen, Plus, Sparkles, Radio, ChevronRight } from '@lucide/svelte';
+	import { ArrowLeft, ExternalLink, Folder, FolderOpen, Plus, Sparkles, Radio, ChevronRight } from '@lucide/svelte';
 	import {
 		APIError,
 		api,
 		errorMessage,
 		formatDate,
+		safeLiveURL,
 		type Project,
 		type ProjectSummary,
 		type InventoryItem,
@@ -20,6 +21,7 @@
 	import Workload from './project-workload.svelte';
 	import Domain from './project-domain.svelte';
 	import Health from './project-health.svelte';
+	import ProjectCodex from './project-codex.svelte';
 	import ProjectDraft from './project-draft.svelte';
 
 	let {
@@ -37,6 +39,9 @@
 	} = $props();
 	let projects = $state<Project[]>([]);
 	let project = $state<Project>();
+	let liveUrl = $state('');
+	let liveDeployError = $state('');
+	const safeProjectLiveUrl = $derived(safeLiveURL(liveUrl));
 	let discovered = $state<ProjectSummary[]>();
 	const unregistered = $derived(discovered?.filter((item) => !projects.some((project) => project.path === item.path)));
 	let loading = $state(true);
@@ -51,7 +56,13 @@
 		projects.filter((p) => [p.name, p.runtime, p.path].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
 	);
 	function startProject() {
-		if (aiDraftAvailable) drafting = true;
+		if (brief !== undefined) {
+			if (aiDraftAvailable) drafting = true;
+			else choosing = true;
+			return;
+		}
+		if (creationAvailable) add();
+		else if (aiDraftAvailable) drafting = true;
 		else choosing = true;
 	}
 	$effect(() => {
@@ -108,6 +119,7 @@
 	const domainsAvailable = $derived(capabilities?.domains === true && (deploymentAvailable || workloadAvailable));
 	const views = $derived([
 		'overview',
+		'codex',
 		...(deploymentAvailable || workloadAvailable ? ['deployment'] : []),
 		...(workloadAvailable ? ['environment'] : []),
 		'health',
@@ -177,6 +189,8 @@
 	function projectCreated(value: Project) {
 		closeDraft();
 		project = value;
+		liveUrl = value.liveUrl ?? '';
+		liveDeployError = value.deployError ?? '';
 		detail = 'overview';
 		void load();
 		void scan();
@@ -248,12 +262,33 @@
 		}
 	}
 
+	async function loadLiveUrl(selectedProject: Project) {
+		if (!deploymentAvailable && !workloadAvailable) return;
+		try {
+			const status = await api<{ active?: string; url?: string; running?: boolean; port?: number }>(
+				'/projects/' + encodeURIComponent(selectedProject.id) + '/deployment'
+			);
+			if (project?.id !== selectedProject.id) return;
+			if (selectedProject.runtime === 'static' && deploymentAvailable && status.active && status.url) {
+				liveUrl = status.url;
+			} else if (workloadAvailable && status.active && status.running) {
+				liveUrl = status.url || (status.port ? 'http://127.0.0.1:' + status.port + '/' : '');
+			}
+		} catch {
+			// Live link is optional when not yet deployed.
+		}
+	}
+
 	async function open(selected: Project) {
 		error = '';
 		loading = true;
 		try {
-			project = await api<Project>('/projects/' + encodeURIComponent(selected.id));
+			const loaded = await api<Project>('/projects/' + encodeURIComponent(selected.id));
+			project = loaded;
+			liveUrl = loaded.liveUrl ?? '';
+			liveDeployError = loaded.deployError ?? '';
 			detail = 'overview';
+			if (!liveUrl) void loadLiveUrl(loaded);
 		} catch (cause) {
 			error = errorMessage(cause);
 		} finally {
@@ -274,11 +309,20 @@
 		<Button
 			variant="ghost"
 			onclick={() => {
-				if (onleave()) project = undefined;
+				if (onleave()) {
+					project = undefined;
+					liveUrl = '';
+					liveDeployError = '';
+				}
 			}}
 		>
 			<ArrowLeft size={16} /> All projects
 		</Button>
+		{#if safeProjectLiveUrl}
+			<a class="button button-outline" href={safeProjectLiveUrl} target="_blank" rel="noopener noreferrer">
+				Open live site <ExternalLink size={15} />
+			</a>
+		{/if}
 		<Button
 			class="push"
 			onclick={() => onassist('Help me administer the project ' + project?.name + ' at ' + project?.path + '.')}
@@ -293,14 +337,18 @@
 					variant="ghost"
 					aria-pressed={detail === view}
 					onclick={() => {
-						if (detail !== view && onleave()) detail = view;
+						if (detail !== view && onleave()) {
+							detail = view;
+							if (view === 'overview' && project) void loadLiveUrl(project);
+						}
 					}}
 				>
-					{view[0].toUpperCase() + view.slice(1)}
+					{view === 'codex' ? 'Build with Codex' : view[0].toUpperCase() + view.slice(1)}
 				</Button>
 			{/each}
 		</div>
 		{#if detail === 'overview'}
+			{#if liveDeployError}<p class="inline-error" role="alert">Auto-deploy failed: {liveDeployError}</p>{/if}
 			<div class="layout">
 				<section class="card">
 					<h3>Project details</h3>
@@ -317,6 +365,16 @@
 							<dt>Registered</dt>
 							<dd>{formatDate(project.createdAt)}</dd>
 						</div>
+						{#if safeProjectLiveUrl}
+							<div>
+								<dt>Live URL</dt>
+								<dd>
+									<a class="link" href={safeProjectLiveUrl} target="_blank" rel="noopener noreferrer">
+										{safeProjectLiveUrl} <ExternalLink size={14} />
+									</a>
+								</dd>
+							</div>
+						{/if}
 					</dl>
 				</section>
 				<section class="card">
@@ -336,6 +394,21 @@
 			{:else if !deploymentAvailable && !workloadAvailable}<p class="support-note">
 					Deployment is unavailable for this project on this host.
 				</p>{/if}
+		{:else if detail === 'codex'}
+			{#key project.id}
+				<ProjectCodex
+					{project}
+					{ai}
+					{onassist}
+					onapplied={(runtime, appliedUrl, appliedDeployError) => {
+						if (project) project = { ...project, runtime };
+						if (appliedUrl !== undefined) liveUrl = appliedUrl;
+						liveDeployError = appliedDeployError ?? '';
+						void load();
+						void scan();
+					}}
+				/>
+			{/key}
 		{:else if detail === 'files'}
 			<Files initialPath={project.path} {onassist} {ondirty} />
 		{:else if detail === 'terminal'}
@@ -549,17 +622,6 @@
 
 {#snippet methodsBar(locked: boolean)}
 	<div class="tab-strip" aria-label="Project creation method">
-		<Button
-			variant="ghost"
-			aria-pressed={drafting}
-			disabled={locked || !aiDraftAvailable}
-			onclick={() => {
-				dialog = false;
-				drafting = true;
-			}}
-		>
-			Codex
-		</Button>
 		{#each methods as { id, label } (id)}
 			<Button
 				variant="ghost"
@@ -578,6 +640,18 @@
 				{label}
 			</Button>
 		{/each}
+		<Button
+			variant="ghost"
+			aria-pressed={drafting}
+			disabled={locked || (ai?.connected === true && !aiDraftAvailable)}
+			onclick={() => {
+				dialog = false;
+				if (aiDraftAvailable) drafting = true;
+				else choosing = true;
+			}}
+		>
+			Codex
+		</Button>
 	</div>
 {/snippet}
 

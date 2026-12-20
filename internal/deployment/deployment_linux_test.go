@@ -8,8 +8,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -189,5 +191,88 @@ func TestRejectedSourceDoesNotReplaceActiveRelease(t *testing.T) {
 	defer releaseLock()
 	if _, err := h.operate(context.Background(), projectID, folder, "deploy"); !errors.Is(err, errBusy) {
 		t.Fatalf("concurrent deploy did not respect the operation lock: %v", err)
+	}
+}
+
+func TestLoopbackStaticOriginAndAutoDeploy(t *testing.T) {
+	workspace := t.TempDir()
+	project := filepath.Join(workspace, folder)
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	if err := os.Chmod(stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.Open(filepath.Join(stateDir, "oppsai.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec("INSERT INTO projects (id,name,path,runtime,created_at) VALUES(?,?,?,?,?)",
+		projectID, "Loopback", folder, "static", 1); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, project, "index.html", "<h1>Live cat site</h1>")
+
+	h := Handler{DB: db, Workspace: workspace, StateDir: stateDir, Origin: "http://localhost:18089"}
+	h.Init()
+	if err := h.Validate("http://127.0.0.1:18088"); err != nil {
+		t.Fatalf("expected loopback static origin validation to pass: %v", err)
+	}
+	liveURL, err := h.AutoDeploy(context.Background(), projectID, folder, "static")
+	if err != nil {
+		t.Fatalf("auto-deploy failed: %v", err)
+	}
+	wantURL := "http://localhost:18089/p/" + projectID + "/"
+	if liveURL != wantURL {
+		t.Fatalf("expected live URL %q, got %q", wantURL, liveURL)
+	}
+
+	serve := h.Static("http://127.0.0.1:18088")
+	rec := assetRequest(serve, "localhost:18089", http.MethodGet, "/p/"+projectID+"/")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Live cat site") {
+		t.Fatalf("expected loopback static asset to serve, got %d %q", rec.Code, rec.Body.String())
+	}
+	if code := assetRequest(serve, "127.0.0.1:18088", http.MethodGet, "/p/"+projectID+"/").Code; code != http.StatusNotFound {
+		t.Fatalf("served static project on dashboard origin: %d", code)
+	}
+
+	// Subdomain routing serves uppercase static IDs at root without /p/ prefix.
+	subStatic := assetRequest(serve, strings.ToLower(projectID)+".localhost:18089", http.MethodGet, "/")
+	if subStatic.Code != http.StatusOK || !strings.Contains(subStatic.Body.String(), "Live cat site") {
+		t.Fatalf("expected subdomain static project to serve at /, got %d %q", subStatic.Code, subStatic.Body.String())
+	}
+
+	// Subdomain routing reverse-proxies dynamic workloads and enforces ExcludedListeners.
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"path":"` + r.URL.Path + `","host":"` + r.Header.Get("X-Forwarded-Host") + `"}`))
+	}))
+	defer backend.Close()
+	parsedBackend, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backendPort, err := strconv.Atoi(parsedBackend.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO projects (id,name,path,runtime,created_at) VALUES(?,?,?,?,?)",
+		"SVC01UPPER", "API Service", "api-svc", "python", 2); err != nil {
+		t.Fatal(err)
+	}
+	h.Workloads = &fakeWorkloadManager{available: true, port: backendPort}
+	serveWithProxy := h.Static("http://127.0.0.1:18088")
+	apiRec := assetRequest(serveWithProxy, "svc01upper.localhost:18089", http.MethodGet, "/api/health")
+	if apiRec.Code != http.StatusOK || !strings.Contains(apiRec.Body.String(), `"/api/health"`) {
+		t.Fatalf("expected subdomain proxy to forward /api/health, got %d %q", apiRec.Code, apiRec.Body.String())
+	}
+	if code := assetRequest(serveWithProxy, "bad.sub.localhost:18089", http.MethodGet, "/").Code; code != http.StatusNotFound {
+		t.Fatalf("multi-level subdomain should fail: %d", code)
+	}
+	h.ExcludedListeners = []string{"127.0.0.1:" + strconv.Itoa(backendPort)}
+	if code := assetRequest(h.Static("http://127.0.0.1:18088"), "svc01upper.localhost:18089", http.MethodGet, "/").Code; code != http.StatusServiceUnavailable {
+		t.Fatalf("excluded listener port must be blocked: %d", code)
 	}
 }

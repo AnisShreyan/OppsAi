@@ -24,24 +24,29 @@ var projectPath = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 var pathConflict = errors.New("project path already exists")
 
 type Project struct {
-	ID        string     `json:"id,omitempty"`
-	Name      string     `json:"name"`
-	Path      string     `json:"path"`
-	Runtime   string     `json:"runtime"`
-	CreatedAt *time.Time `json:"createdAt,omitempty"`
+	ID          string     `json:"id,omitempty"`
+	Name        string     `json:"name"`
+	Path        string     `json:"path"`
+	Runtime     string     `json:"runtime"`
+	CreatedAt   *time.Time `json:"createdAt,omitempty"`
+	LiveURL     string     `json:"liveUrl,omitempty"`
+	DeployError string     `json:"deployError,omitempty"`
 }
 
 type Handler struct {
-	DB                 *sql.DB
-	Workspace          string
-	PrivateDir         string
-	DeployEnabled      bool
-	WorkloadsAvailable func(context.Context) bool
-	DomainsAvailable   func(context.Context) bool
-	Audit              audit.Store
-	Generate           draftGenerator
-	AIConnected        func() bool
-	Inventory          func(context.Context) ([]platform.InventoryItem, error)
+	EmbeddingAddress, EmbeddingModel string
+	DB                               *sql.DB
+	Workspace                        string
+	PrivateDir                       string
+	DeployEnabled                    bool
+	WorkloadsAvailable               func(context.Context) bool
+	DomainsAvailable                 func(context.Context) bool
+	Audit                            audit.Store
+	Generate                         draftGenerator
+	Build                            projectBuilder
+	AutoDeploy                       func(ctx context.Context, id, folder, runtime string) (string, error)
+	AIConnected                      func() bool
+	Inventory                        func(context.Context) ([]platform.InventoryItem, error)
 }
 
 func (h Handler) Routes(router chi.Router) {
@@ -54,12 +59,22 @@ func (h Handler) Routes(router chi.Router) {
 		api.JSON(w, http.StatusOK, map[string]bool{
 			"empty": true, "import": true, "clone": h.canClone(), "deploy": h.DeployEnabled,
 			"ai":        h.canDraft(),
+			"build":     h.canBuild(),
 			"workloads": h.WorkloadsAvailable != nil && h.WorkloadsAvailable(r.Context()),
 			"domains":   h.DomainsAvailable != nil && h.DomainsAvailable(r.Context()),
 		})
 	})
 	router.Post("/projects", h.create)
 	router.Get("/projects/{id}", h.get)
+	router.Get("/projects/{id}/rag", h.rag)
+	router.Post("/projects/{id}/build", h.buildProject)
+	router.Post("/projects/{id}/build/apply", h.applyBuild)
+}
+
+func (h Handler) record(r *http.Request, action, target, outcome string) {
+	if h.Audit.DB != nil {
+		h.Audit.Record(r, action, target, outcome)
+	}
 }
 
 func (h Handler) Count(ctx context.Context) *int {

@@ -268,7 +268,15 @@ func (h Handler) workload(w http.ResponseWriter, r *http.Request, id, folder, ru
 		api.JSON(w, http.StatusOK, map[string]string{"logs": result.Logs})
 		return
 	}
-	api.JSON(w, http.StatusOK, result)
+	type workloadResponse struct {
+		platform.WorkloadResult
+		URL string `json:"url,omitempty"`
+	}
+	var liveURL string
+	if result.Running && result.Port > 0 {
+		liveURL = h.workloadLiveURL(id, result.Port)
+	}
+	api.JSON(w, http.StatusOK, workloadResponse{WorkloadResult: result, URL: liveURL})
 }
 
 func (h Handler) workloadLogs(w http.ResponseWriter, r *http.Request) {

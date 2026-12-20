@@ -28,19 +28,23 @@ Module `github.com/AnisShreyan/OppsAi`. All API paths start with `/api`. Except 
 | GET /api/projects/discover | Array of `{name,path,runtime}` for workspace directories |
 | GET /api/projects/inventory | Running workload array of `{name,kind,status,pid?,projectPath?,stack?,ports?}`. Workspace paths are relative. |
 | POST /api/projects/draft | `{kind,brief}` → `{files:[{path,content}]}`. Kind is `static`, `container`, `stack`, or `compose`. |
-| POST /api/projects/draft/save | `{name,path,kind,files:[{path,content}]}` → 201 project object |
+| POST /api/projects/draft/save | `{name,path,kind,files:[{path,content}]}` → 201 project object (with `liveUrl?`, `deployError?` when auto-deployed) |
 | POST /api/projects | `{name,path,method,repository}`; empty, import, clone |
 | GET /api/projects/{id} | Project object |
+| GET /api/projects/{id}/rag | Optional `?q=`. Bounded workspace retrieval index `{searchMode,indexedFiles,totalBytes,totalChunks,truncated,query,chunks:[{path,startLine,endLine,score,snippet}]}`. |
+| POST /api/projects/{id}/build | `{prompt,model?,effort?,query?}` → `{summary,model?,usage?,searchMode,context,files:[{path,action,status,content,currentContent?}]}` for operator review. |
+| POST /api/projects/{id}/build/apply | `{files:[{path,action,content}]}` → `{applied,runtime,files:[string],liveUrl?,deployError?}` inside the project workspace. |
 | GET /api/incidents | Array of `{id,title,severity,status,summary,firstSeen,lastSeen,service?}` |
 | POST /api/incidents/{id}/recovery | `{diagnose?: boolean}` → `{id,incidentId,service,action,observedStatus,evidence,risk,expiresAt,diagnosis?}` for a restart. An AI recommendation of `observe` has no `id` or `expiresAt`. An empty object requests the manual plan. |
 | POST /api/incidents/{id}/recovery/{planId}/approve | `{confirmed:true}` → `{status:"verified",service,observedStatus,verifiedAt}` after observed recovery |
 | GET /api/ai/status | `{available,connected,inferenceVerified,personalAccountAvailable,accountType?,pendingLogin?,loginError?,reason?}` |
 | GET /api/ai/usage | ChatGPT buckets `[{limitId,limitName?,primary?,secondary?}]`. Windows have `usedPercent`, `windowDurationMins`, and `resetsAt` in Unix seconds, where available. 409 for an ineligible account or when the provider is busy. |
+| GET /api/ai/models | Available Codex models `[{id,model,displayName,description,isDefault,defaultReasoningEffort,supportedReasoningEfforts}]`. 409 when disconnected or busy. |
 | POST /api/ai/personal/start | 200 with `{verificationUrl,userCode}` |
 | POST /api/ai/personal/cancel | 204 |
 | POST /api/ai/connect | `{apiKey}` → 204 |
 | POST /api/ai/disconnect | 204 |
-| POST /api/ai/turn | `{prompt,threadId?}` → NDJSON `thread`, `delta`, and `tool` events, terminating with `done` or `error`. Chat IDs are valid for the current provider connection. |
+| POST /api/ai/turn | `{prompt,threadId?,model?,effort?}` → NDJSON `thread`, `delta`, `tool`, and `usage` events, terminating with `done` or `error`. Chat IDs are valid for the current provider connection. |
 | POST /api/ai/cancel | 204 |
 
 Linux file paths are relative to the configured workspace root. Track C handlers are mounted under the authenticated /api group. The model receives bounded diagnostic observations and an aggregate metrics tool. Agent and terminal operations remain in the application and management agent. Unsupported routes can return 501 with a specific reason and the frontend must leave unsupported mutations disabled.
@@ -57,7 +61,7 @@ Default config path `/etc/oppsai/config.json`, override with `--config`. JSON ke
 
 `codexBinary` optionally sets the absolute path to a trusted Codex executable. The default lookup checks `/usr/local/bin/codex`, `/usr/bin/codex`, then the dashboard service's executable search path. The assistant runs on Linux under the nonroot dashboard identity. Its state directories `codex-work` and `codex-home` are beside the configured database.
 
-`staticListen` and `staticOrigin` optionally enable a separate static listener and distinct HTTPS hostname. GET/POST `/api/projects/{id}/deployment` expose bounded snapshot publication and rollback for static projects. POST accepts `{action:"deploy"|"rollback"}`. Successful responses carry `{active,previous,url}`. Public assets are available only through the static listener, under `/p/{project-id}/`, with the configured Host header.
+`staticListen` and `staticOrigin` optionally enable a separate static/site listener and distinct HTTPS hostname (or a distinct loopback HTTP origin). GET/POST `/api/projects/{id}/deployment` expose bounded snapshot publication and rollback for static projects. POST accepts `{action:"deploy"|"rollback"}`. Successful responses carry `{active,previous,url}`. Public assets are available through the static listener under `/p/{project-id}/` with the configured Host header, and when `staticOrigin` uses loopback `http://localhost:<port>`, both static sites and deployed workloads are also routed via `http://{project-id}.localhost:<port>/`.
 
 GET `/api/projects/{id}/health` returns `{enabled,status,port?,path?,httpStatus?,checkedAt?}`. PUT accepts `{port,path}`, and DELETE disables the check. The checker uses plain HTTP to 127.0.0.1, skips OppsAi listener ports and does not follow redirects.
 
@@ -68,10 +72,10 @@ Static projects keep the snapshot contract above. For other projects, the dashbo
 | Endpoint | Input or response |
 | --- | --- |
 | GET /api/projects/{id}/configuration | `{runtime,port,healthPath}`; derives defaults from the registered runtime until saved |
-| PUT /api/projects/{id}/configuration | Same fields. Runtime is `node`, `go`, `python`, `docker`, or `stack`. Port is 1024–65535 inside the container. The health path must be a plain absolute path. |
+| PUT /api/projects/{id}/configuration | Same fields. Runtime is `node`, `go`, `python`, `rust`, `php`, `docker`, or `stack`. Port is 1024–65535 inside the container. The health path must be a plain absolute path. |
 | GET /api/projects/{id}/environment | `{names: string[]}` |
 | PATCH /api/projects/{id}/environment | `{set?: Record<string,string>,remove?: string[]}` → `{names: string[]}`. Applies to the next build and activation. `PORT` is assigned by OppsAi. |
-| GET /api/projects/{id}/deployment | Managed release `{active,previous,running,verified,port?}`. The host port is ephemeral and published on IPv4 loopback. |
+| GET /api/projects/{id}/deployment | Managed release `{active,previous,running,verified,port?,url?}`. The host port is ephemeral and published on IPv4 loopback; `url` is included when running (`http://{id}.localhost:<port>/` under loopback `staticOrigin`, or `http://127.0.0.1:<port>/`). |
 | POST /api/projects/{id}/deployment | `{action:"deploy"|"rollback"|"start"|"stop"|"restart"}` → managed release. Static projects support `deploy` and `rollback`. |
 | POST /api/projects/{id}/deployment/cancel | 202 when cancellation was requested for an in-flight operation, 409 otherwise |
 | GET /api/projects/{id}/deployment/logs | `{logs:string}` with bounded latest build and active application output |
@@ -95,3 +99,15 @@ With an available Caddy route list, capabilities reports `domains: true`.
 | DELETE /api/projects/{id}/domain | 204 after removing this project's managed route |
 
 Verification checks the configured hostname against each resolved ingress address on port 443 with normal certificate trust and a request through the managed project route. Pending includes certificate issuance and any HTTPS verification failure. Caddy owns certificate issuance and renewal. DNS records are provisioned externally.
+
+### Project retrieval
+
+Search and build share an on-demand SQLite index. Each request scans eligible workspace text and fingerprints paths and contents before using a snapshot. The index stores snippets, term frequencies and vectors in the dashboard database, including its backups. The next successful scan reflects edits and deletions. Each project is limited to 400 files, 128 KiB per file, 2 MiB total and 2,000 chunks. Retrieval returns up to 12 passages within 40 KiB of snippet text. Empty searches prioritize project entry points. Builds default to the prompt when the query is blank.
+
+The response field `searchMode` reports the retrieval strategy.
+
+- `hybrid-local` combines BM25 and path matches with cosine similarity over 256-dimensional random-indexing embeddings learned from project co-occurrences. Unseen vocabulary has no local semantic signal.
+- `hybrid-model` uses a configured embedding service for passage and query vectors. Set both `embeddingAddress` (for example `127.0.0.1:11434`) and `embeddingModel` (for example `nomic-embed-text`) in dashboard configuration and restart the dashboard. Supply a running loopback HTTP service implementing OpenAI-compatible `POST /v1/embeddings` with batched string inputs and indexed float vectors up to 4096 dimensions. The service receives eligible paths, snippets and search text, including the build prompt when used as a query. Unchanged passages reuse their vectors. Use a new model identifier when replacing weights.
+- `keyword-fallback` indicates an embedding service failure. Keyword results remain available and subsequent requests retry embedding.
+
+Hybrid scores combine 55% saturated lexical relevance and 45% positive cosine similarity. Scores are ranking values, not probabilities.

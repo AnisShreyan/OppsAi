@@ -30,35 +30,73 @@ type usageReply struct {
 
 var errUsageAccount = errors.New("connect a ChatGPT account to see Codex limits")
 
-func (c *Codex) usage(parent context.Context) ([]usageBucket, error) {
-	if !c.authMu.TryLock() {
-		return nil, errBusy
+func (c *Codex) withRPC(parent context.Context, requireChatGPT bool, fn func(context.Context, *process) error) error {
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if c.authMu.TryLock() {
+			break
+		}
+		if time.Now().After(deadline) {
+			return errBusy
+		}
+		select {
+		case <-parent.Done():
+			return parent.Err()
+		case <-time.After(15 * time.Millisecond):
+		}
 	}
 	defer c.authMu.Unlock()
-	c.mu.Lock()
-	if !c.connected() || c.accountType != "chatgpt" {
-		c.mu.Unlock()
-		return nil, errUsageAccount
-	}
-	if c.turnDone != nil {
-		c.mu.Unlock()
-		return nil, errBusy
-	}
-	p := c.process
-	done := make(chan struct{})
-	c.turnDone = done
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		close(done)
-		c.turnDone = nil
-	}()
 
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-	defer cancel()
+	for {
+		c.mu.Lock()
+		if !c.connected() {
+			c.mu.Unlock()
+			return errDisconnected
+		}
+		if requireChatGPT && c.accountType != "chatgpt" {
+			c.mu.Unlock()
+			return errUsageAccount
+		}
+		turnDone := c.turnDone
+		if turnDone == nil {
+			p := c.process
+			done := make(chan struct{})
+			c.turnDone = done
+			c.mu.Unlock()
+			defer func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				close(done)
+				c.turnDone = nil
+			}()
+			ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+			defer cancel()
+			return fn(ctx, p)
+		}
+		c.mu.Unlock()
+
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return errBusy
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-turnDone:
+			timer.Stop()
+		case <-parent.Done():
+			timer.Stop()
+			return parent.Err()
+		case <-timer.C:
+			return errBusy
+		}
+	}
+}
+
+func (c *Codex) usage(parent context.Context) ([]usageBucket, error) {
 	var reply usageReply
-	if err := p.call(ctx, "account/rateLimits/read", nil, &reply); err != nil {
+	if err := c.withRPC(parent, true, func(ctx context.Context, p *process) error {
+		return p.call(ctx, "account/rateLimits/read", nil, &reply)
+	}); err != nil {
 		return nil, err
 	}
 	return reply.windows(), nil

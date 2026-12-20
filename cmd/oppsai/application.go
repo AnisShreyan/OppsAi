@@ -36,7 +36,10 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		return err == nil
 	}, auditStore.Record)
 	stateDir := filepath.Dir(cfg.Database)
-	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, Audit: auditStore, Workloads: client}
+	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, Audit: auditStore, Workloads: client,
+		ExcludedListeners: []string{cfg.Listen, cfg.StaticListen, cfg.ProjectListen},
+	}
+	deploymentHandler.Init()
 	deployEnabled := cfg.StaticOrigin != ""
 	if deployEnabled {
 		if err := deploymentHandler.Validate(cfg.Origin); err != nil {
@@ -47,7 +50,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		Suffix: cfg.ProjectDomainSuffix, Ingress: cfg.ProjectIngressAddresses,
 		ExcludedListeners: []string{cfg.Listen, cfg.StaticListen, cfg.ProjectListen},
 	}
-	projectHandler := projects.Handler{DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled, WorkloadsAvailable: deploymentHandler.WorkloadAvailable, DomainsAvailable: domainHandler.Available}
+	projectHandler := projects.Handler{EmbeddingAddress: cfg.EmbeddingAddress, EmbeddingModel: cfg.EmbeddingModel, DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled, WorkloadsAvailable: deploymentHandler.WorkloadAvailable, DomainsAvailable: domainHandler.Available, AutoDeploy: deploymentHandler.AutoDeploy}
 	incidentStore := incidents.Store{DB: db}
 	healthChecks := monitoring.NewHTTPChecks(db, auditStore, cfg.Listen, cfg.StaticListen, cfg.ProjectListen)
 	recoveryHandler := recovery.New(client, incidentStore.Fingerprint, func(r *http.Request) (string, error) {
@@ -76,6 +79,17 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	}
 	projectHandler.Inventory = client.Inventory
 	projectHandler.Generate = provider.ProjectDraft
+	projectHandler.Build = func(ctx context.Context, prompt string, schema map[string]any, model, effort string) (string, *projects.BuildUsage, error) {
+		raw, usage, err := provider.ProjectBuild(ctx, prompt, schema, model, effort)
+		if usage == nil {
+			return raw, nil, err
+		}
+		return raw, &projects.BuildUsage{
+			InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens,
+			OutputTokens: usage.OutputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens,
+			TotalTokens: usage.TotalTokens, ModelContextWindow: usage.ModelContextWindow,
+		}, err
+	}
 	projectHandler.AIConnected = provider.Connected
 	recoveryHandler.SetDiagnosis(provider.Structured)
 	assistant := ai.Handler{Provider: provider, Audit: auditStore}

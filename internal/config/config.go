@@ -19,6 +19,8 @@ const DefaultPath = "/etc/oppsai/config.json"
 var recoveryUnit = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,118}\.service$`)
 
 type Config struct {
+	EmbeddingAddress        string   `json:"embeddingAddress,omitempty"`
+	EmbeddingModel          string   `json:"embeddingModel,omitempty"`
 	Listen                  string   `json:"listen"`
 	Origin                  string   `json:"origin"`
 	Database                string   `json:"database"`
@@ -67,12 +69,16 @@ func (c Config) Validate() error {
 	}
 	if c.StaticOrigin != "" || c.StaticListen != "" {
 		staticOrigin, err := url.Parse(c.StaticOrigin)
-		if !loopbackAddress(c.StaticListen) || c.StaticListen == c.Listen || err != nil ||
-			staticOrigin.Scheme != "https" || staticOrigin.Hostname() == "" ||
-			strings.EqualFold(staticOrigin.Hostname(), origin.Hostname()) ||
+		loopbackStatic := err == nil && staticOrigin.Scheme == "http" &&
+			(strings.EqualFold(staticOrigin.Hostname(), "localhost") ||
+				(net.ParseIP(staticOrigin.Hostname()) != nil && net.ParseIP(staticOrigin.Hostname()).IsLoopback())) &&
+			staticOrigin.Port() != "" && !strings.EqualFold(staticOrigin.Host, origin.Host)
+		httpsStatic := err == nil && staticOrigin.Scheme == "https" && staticOrigin.Hostname() != "" &&
+			!strings.EqualFold(staticOrigin.Hostname(), origin.Hostname())
+		if !loopbackAddress(c.StaticListen) || c.StaticListen == c.Listen || (!httpsStatic && !loopbackStatic) ||
 			staticOrigin.User != nil || staticOrigin.Path != "" || staticOrigin.RawQuery != "" ||
 			staticOrigin.ForceQuery || staticOrigin.Fragment != "" {
-			return fmt.Errorf("static hosting needs a separate loopback listener and a distinct HTTPS hostname")
+			return fmt.Errorf("static hosting needs a separate loopback listener and a distinct HTTPS hostname or loopback HTTP origin")
 		}
 	}
 	if c.ProjectListen != "" || c.ProjectDomainSuffix != "" || len(c.ProjectIngressAddresses) != 0 {
@@ -111,6 +117,11 @@ func (c Config) Validate() error {
 			return fmt.Errorf("autoRestartUnits requires unique exact service names and excludes OppsAi itself")
 		}
 		units[unit] = true
+	}
+	if c.EmbeddingAddress != "" || c.EmbeddingModel != "" {
+		if !loopbackAddress(c.EmbeddingAddress) || strings.TrimSpace(c.EmbeddingModel) == "" {
+			return fmt.Errorf("embeddingAddress requires a loopback IP and port with embeddingModel")
+		}
 	}
 	if c.CodexBinary != "" && !filepath.IsAbs(c.CodexBinary) {
 		return fmt.Errorf("codexBinary must be an absolute executable path")

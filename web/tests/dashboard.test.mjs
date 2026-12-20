@@ -377,7 +377,7 @@ test('configures a managed workload, cancels deployment, and verifies a project 
 		'PUT /api/projects/p2/configuration': ({ body }) => json(JSON.parse(body)),
 		'GET /api/projects/p2/environment': () => json({ names: [] }),
 		'PATCH /api/projects/p2/environment': () => json({ names: ['SAMPLE_KEY'] }),
-		'GET /api/projects/p2/deployment': () => json({ active: 'release-one', previous: '', running: true, verified: true }),
+		'GET /api/projects/p2/deployment': () => json({ active: 'release-one', previous: '', running: true, verified: true, port: 4100, url: 'http://p2.localhost:18089/' }),
 		'POST /api/projects/p2/deployment': () => new Promise(resolve => { finishDeployment = resolve; }),
 		'POST /api/projects/p2/deployment/cancel': () => {
 			finishDeployment(problem('project operation canceled', 409));
@@ -393,6 +393,7 @@ test('configures a managed workload, cancels deployment, and verifies a project 
 	await page.goto(origin + '/#projects');
 	await button(page, project.name).click();
 	await button(page, 'Deployment').click();
+	assert.equal(await page.getByRole('link', { name: 'Open site' }).getAttribute('href'), 'http://p2.localhost:18089/');
 	await page.getByLabel('HTTP health path').fill('/ready');
 	assert.equal(await button(page, 'Deploy').isDisabled(), true);
 	await button(page, 'Save configuration').click();
@@ -404,6 +405,7 @@ test('configures a managed workload, cancels deployment, and verifies a project 
 	await visible(page.getByText('SAMPLE_KEY', { exact: true }));
 	assert.equal(await page.getByLabel('Value', { exact: true }).inputValue(), '');
 	await button(page,'Deployment').click();
+	assert.equal(await page.getByRole('link', { name: 'Open site' }).getAttribute('href'), 'http://p2.localhost:18089/');
 	await button(page, 'Deploy').click();
 	await button(page, 'Confirm').click();
 	await button(page, 'Cancel operation').click();
@@ -437,7 +439,7 @@ test('finds a live project service and requires source review before saving an A
 		'GET /api/projects/inventory': () => json([{ name: 'worker', kind: 'docker', status: 'running', stack: 'demo', ports: ['127.0.0.1:9000'] }]),
 		'GET /api/projects/capabilities': () => json({ ai: true, empty: true, workloads: true }),
 		'POST /api/projects/draft': () => json({ files }),
-		'POST /api/projects/draft/save': () => json({ id: 'stack', name: 'Demo stack', path: 'demo', runtime: 'stack', createdAt: stamp })
+		'POST /api/projects/draft/save': () => json({ id: 'stack', name: 'Demo stack', path: 'demo', runtime: 'stack', createdAt: stamp, liveUrl: 'http://localhost:18089/p/stack/' })
 	}, { viewport: { width: 390, height: 844 } });
 
 	await page.goto(origin + '/#settings');
@@ -449,6 +451,10 @@ test('finds a live project service and requires source review before saving an A
 	await page.getByLabel('Filter workloads').fill('missing');
 	await visible(page.getByText('No workloads match the filter.', { exact: true }));
 	await button(page, 'New project').click();
+	const methodTabs = await page.getByRole('dialog').locator('[aria-label="Project creation method"] button').allTextContents();
+	assert.deepEqual(methodTabs.map((t) => t.trim()), ['Empty', 'Import', 'Git clone', 'Codex']);
+	assert.equal(await button(page.getByRole('dialog'), 'Empty').getAttribute('aria-pressed'), 'true');
+	await button(page.getByRole('dialog'), 'Codex').click();
 	await page.getByLabel('Project type').selectOption('stack');
 	await page.getByLabel('What should the project do?').fill('Create a web app with a background worker.');
 	await button(page, 'Generate draft').click();
@@ -460,6 +466,7 @@ test('finds a live project service and requires source review before saving an A
 	await button(page, 'Save project').click();
 	await visible(heading(page, 'Demo stack'));
 	await visible(button(page, 'Deployment'));
+	assert.equal(await page.getByRole('link', { name: 'Open live site' }).getAttribute('href'), 'http://localhost:18089/p/stack/');
 	const saved = requests.find(({ key }) => key === 'POST /api/projects/draft/save');
 	assert.equal(saved.csrf, session.csrf);
 	assert.deepEqual(JSON.parse(saved.body).files, files);
@@ -469,6 +476,7 @@ test('finds a live project service and requires source review before saving an A
 	await visible(button(page, 'Connect'));
 	await page.evaluate(() => { location.hash = '#projects'; });
 	await button(page,'New project').click();
+	await button(page.getByRole('dialog'), 'Codex').click();
 	await visible(button(page, 'Connect Codex'));
 });
 
@@ -595,4 +603,69 @@ test('keeps Compose source-only and switches from the brief to public Git withou
 	for(const label of ['Deployment','Environment','Domain']) assert.equal(await button(page,label).count(),0);
 	await visible(button(page,'Files'));
 	assert.equal(requests.some(req=>req.key.startsWith('POST ')),false);
+});
+
+test('builds inside a project with RAG context, model selection, and ChatGPT token limits', async (t) => {
+	const project = { id: 'p3', name: 'API service', path: 'api-service', runtime: 'unknown', createdAt: stamp };
+	let resolveModels;
+	const modelsPending = new Promise((resolve) => { resolveModels = resolve; });
+	const { page, requests } = await dashboard(t, {
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'chatgpt' }),
+		'GET /api/ai/usage': () => json([{ limitId: 'codex', primary: { usedPercent: 18, windowDurationMins: 300, resetsAt: 1797242400 } }]),
+		'GET /api/ai/models': async () => {
+			await modelsPending;
+			return json([
+				{ id: 'gpt-5-codex', model: 'gpt-5-codex', displayName: 'GPT-5 Codex', description: 'Default', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Balanced' }] },
+				{ id: 'o4-mini', model: 'o4-mini', displayName: 'o4-mini', description: 'Fast', isDefault: false, defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low', description: 'Low' }, { reasoningEffort: 'high', description: 'High' }] }
+			]);
+		},
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/p3': () => json(project),
+		'GET /api/projects/discover': () => json([]),
+		'GET /api/projects/capabilities': () => json({ empty: true, import: true, ai: true, build: true }),
+		'GET /api/projects/p3/rag': ({ url }) => json({
+			indexedFiles: 2, totalBytes: 240, totalChunks: 2, truncated: false, query: url.searchParams.get('q') ?? '',
+			chunks: [{ path: 'README.md', startLine: 1, endLine: 4, score: 3.1, snippet: '# API service' }]
+		}),
+		'POST /api/projects/p3/build': () => json({
+			summary: 'Added package.json', model: 'o4-mini',
+			usage: { inputTokens: 120, cachedInputTokens: 30, outputTokens: 45, reasoningOutputTokens: 10, totalTokens: 165, modelContextWindow: 200000 },
+			context: [{ path: 'README.md', startLine: 1, endLine: 4, score: 3.1, snippet: '# API service' }],
+			files: [{ path: 'package.json', action: 'upsert', status: 'create', content: '{"name":"api-service"}\n' }]
+		}),
+		'POST /api/projects/p3/build/apply': () => json({ applied: 1, runtime: 'node', files: ['package.json'], liveUrl: 'http://p3.localhost:18089/' })
+	});
+
+	await page.goto(origin + '/#projects');
+	await button(page, 'API service').click();
+	await button(page, 'Build with Codex').click();
+	await visible(page.getByText('Loading Codex models…'));
+	assert.equal(await button(page, 'Generate changes').isDisabled(), true);
+	resolveModels();
+	await visible(page.getByText('2 files indexed · 240 B · 2 chunks'));
+	await visible(page.getByText('18% used', { exact: true }));
+	await page.getByLabel('Codex model').selectOption('o4-mini');
+	await page.getByLabel('Reasoning effort').selectOption('high');
+	await page.getByLabel('What should Codex build or modify?').fill('Initialize Node package');
+	await button(page, 'Retrieve').click();
+	await visible(page.getByText('Query “Initialize Node package”', { exact: true }));
+	await page.getByLabel('Search project RAG context').fill('package metadata');
+	await visible(page.getByText('Retrieve to preview the current query.'));
+	await button(page, 'Retrieve').click();
+	await visible(page.getByText('Query “package metadata”', { exact: true }));
+	await button(page, 'Generate changes').click();
+	await visible(heading(page, 'Proposed changes (1)'));
+	const proposal = page.getByRole('region', { name: 'Proposed changes (1)' });
+	await visible(proposal.getByRole('heading', { name: 'Sources sent to Codex (1)' }));
+	await proposal.getByText('README.md', { exact: true }).click();
+	await visible(proposal.getByText('# API service', { exact: true }));
+	await visible(page.getByText('165', { exact: true }));
+	await button(page, 'Apply 1 file').click();
+	await visible(page.getByText('Applied 1 file change (runtime: node).'));
+	assert.equal(await page.getByRole('link', { name: 'Open live site' }).first().getAttribute('href'), 'http://p3.localhost:18089/');
+	const buildReq = requests.find(({ key }) => key === 'POST /api/projects/p3/build');
+	const applyReq = requests.find(({ key }) => key === 'POST /api/projects/p3/build/apply');
+	assert.deepEqual(JSON.parse(buildReq.body), { prompt: 'Initialize Node package', model: 'o4-mini', effort: 'high', query: 'package metadata' });
+	assert.equal(buildReq.csrf, session.csrf);
+	assert.equal(applyReq.csrf, session.csrf);
 });

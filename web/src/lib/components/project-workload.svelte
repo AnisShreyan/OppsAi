@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { api, errorMessage, request } from '../api';
+	import { ExternalLink } from '@lucide/svelte';
+	import { api, errorMessage, request, safeLiveURL } from '../api';
 	import Dialog from './ui/dialog.svelte';
 	import Button from './ui/button.svelte';
 
 	type Configuration = { runtime: string; port: number; healthPath: string };
-	type Release = { active: string; previous: string; running: boolean; verified: boolean; port?: number };
+	type Release = { active: string; previous: string; running: boolean; verified: boolean; port?: number; url?: string };
 	type Action = 'deploy' | 'rollback' | 'start' | 'stop' | 'restart';
 
 	let { environment, projectId }: { environment: boolean; projectId: string | number } = $props();
@@ -25,6 +26,11 @@
 			configuration?.healthPath !== savedConfiguration?.healthPath
 	);
 	let release = $state<Release>();
+	const releaseUrl = $derived(
+		release?.running
+			? safeLiveURL(release.url ?? (release.port ? 'http://127.0.0.1:' + release.port + '/' : undefined))
+			: undefined
+	);
 	let names = $state<string[]>([]);
 	let key = $state('');
 	let value = $state('');
@@ -156,6 +162,8 @@
 					<option value="node">Node.js</option>
 					<option value="go">Go</option>
 					<option value="python">Python</option>
+					<option value="rust">Rust</option>
+					<option value="php">PHP</option>
 					<option value="docker">Dockerfile</option>
 					<option value="stack">Multi-service stack</option>
 				</select>
@@ -195,6 +203,16 @@
 						<dt>Health</dt>
 						<dd>{release.verified ? 'Verified' : release.running ? 'Unverified' : 'Stopped'}</dd>
 					</div>
+					{#if releaseUrl}
+						<div>
+							<dt>Live URL</dt>
+							<dd>
+								<a class="button button-outline" href={releaseUrl} target="_blank" rel="noopener noreferrer">
+									Open site <ExternalLink size={14} />
+								</a>
+							</dd>
+						</div>
+					{/if}
 				</dl>
 				<div class="actions">
 					<Button

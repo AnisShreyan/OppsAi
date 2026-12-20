@@ -48,15 +48,17 @@
 <section class="card usageCard" aria-label="Codex usage limits">
 	<div class="bar head">
 		<h3>Codex usage</h3>
-		{#if compact}<a class="link" href="#codex">Details</a>
-		{:else if accountType === 'chatgpt'}<Button
-				class="icon-button"
-				aria-label="Refresh Codex limits"
-				onclick={() => load()}
-				disabled={loading}
-			>
-				<RefreshCw size={15} />
-			</Button>{/if}
+		<div class="actions">
+			{#if accountType === 'chatgpt'}<Button
+					class="icon-button"
+					aria-label="Refresh Codex limits"
+					onclick={() => load()}
+					disabled={loading}
+				>
+					<RefreshCw size={15} />
+				</Button>{/if}
+			{#if compact}<a class="link" href="#codex">Details</a>{/if}
+		</div>
 	</div>
 	{#if !accountType}<p>Connect a personal Codex account to view usage limits.</p>
 	{:else if accountType === 'apiKey'}
@@ -75,19 +77,23 @@
 					{#if window}
 						{@const label = windowLabel(window, index)}
 						{@const used = window.usedPercent}
-						{@const percent =
-							used == null || used < 0 || used > 100 ? null : compact ? Number((100 - used).toFixed(2)) : used}
+						{@const valid = used != null && used >= 0 && used <= 100}
+						{@const remaining = valid ? Number((100 - used).toFixed(2)) : null}
 						<div class="quota-window" class:secondary={index === 1}>
 							<div>
 								<span>{label}</span>
-								<strong>{percent == null ? 'Usage unavailable' : percent + (compact ? '% left' : '% used')}</strong>
+								<strong>{!valid ? 'Usage unavailable' : used + '% used'}</strong>
 							</div>
-							{#if percent != null}
-								<progress aria-label={bucket.limitId + ' ' + label} max="100" value={percent}></progress>
+							{#if valid}
+								<progress aria-label={bucket.limitId + ' ' + label} max="100" value={used}></progress>
 							{/if}
-							{#if window.resetsAt}<small class="muted">
-									Resets {new Date(window.resetsAt * 1000).toLocaleString()}
-								</small>{/if}
+							{#if valid || window.resetsAt}
+								<small class="muted">
+									{valid ? remaining + '% left' : ''}{valid && window.resetsAt ? ' · ' : ''}{window.resetsAt
+										? 'Resets ' + new Date(window.resetsAt * 1000).toLocaleString()
+										: ''}
+								</small>
+							{/if}
 						</div>
 					{/if}
 				{/each}

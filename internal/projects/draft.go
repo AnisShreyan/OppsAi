@@ -66,7 +66,7 @@ func (h Handler) generateDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.Generate(r.Context(), requirement+" Return complete text files only, with relative paths. Keep the draft within 32 files and 96 KiB. Use placeholders for secrets. Project brief follows:\n"+brief, schema)
 	if err != nil {
-		h.Audit.Record(r, "project.draft", input.Kind, "failed")
+		h.record(r, "project.draft", input.Kind, "failed")
 		api.Error(w, http.StatusBadGateway, "Codex could not generate a draft. Check the assistant connection and usage, then try again.")
 		return
 	}
@@ -77,8 +77,21 @@ func (h Handler) generateDraft(w http.ResponseWriter, r *http.Request) {
 		api.Error(w, http.StatusUnprocessableEntity, "Codex returned an incomplete or invalid draft. Try a narrower brief or generate it again.")
 		return
 	}
-	h.Audit.Record(r, "project.draft", input.Kind, "success")
+	h.record(r, "project.draft", input.Kind, "success")
 	api.JSON(w, http.StatusOK, proposal)
+}
+
+func validDraftPath(raw string) (string, bool) {
+	key := strings.ToLower(raw)
+	if len(raw) > 240 {
+		return "", false
+	}
+	for part := range strings.SplitSeq(key, "/") {
+		if !draftPathPart.MatchString(part) || part == "." || part == ".." || part == ".git" || part == ".oppsai" {
+			return "", false
+		}
+	}
+	return key, true
 }
 
 func validDraft(kind string, files []draftFile) bool {
@@ -91,14 +104,9 @@ func validDraft(kind string, files []draftFile) bool {
 	hasRequired := false
 	content := make(map[string]string, len(files))
 	for _, file := range files {
-		key := strings.ToLower(file.Path)
-		if len(file.Path) > 240 || names[key] || strings.ContainsRune(file.Content, 0) {
+		key, ok := validDraftPath(file.Path)
+		if !ok || names[key] || strings.ContainsRune(file.Content, 0) {
 			return false
-		}
-		for part := range strings.SplitSeq(key, "/") {
-			if !draftPathPart.MatchString(part) || part == "." || part == ".." || part == ".git" || part == ".oppsai" {
-				return false
-			}
 		}
 		names[key] = true
 		content[file.Path] = file.Content
@@ -148,13 +156,20 @@ func (h Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, pathConflict):
 		api.Error(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errUnregistered):
-		h.Audit.Record(r, "project.draft.save", input.Path, "unregistered")
+		h.record(r, "project.draft.save", input.Path, "unregistered")
 		api.Error(w, http.StatusConflict, "the files were saved but registration failed. Import the folder from workspace discovery.")
 	case err != nil:
-		h.Audit.Record(r, "project.draft.save", input.Path, "failed")
+		h.record(r, "project.draft.save", input.Path, "failed")
 		api.Error(w, http.StatusUnprocessableEntity, "could not save the project draft")
 	default:
-		h.Audit.Record(r, "project.draft.save", input.Path, "success")
+		h.record(r, "project.draft.save", input.Path, "success")
+		if h.AutoDeploy != nil {
+			url, deployErr := h.AutoDeploy(r.Context(), project.ID, project.Path, project.Runtime)
+			project.LiveURL = url
+			if deployErr != nil {
+				project.DeployError = "Project saved, but automatic deployment failed. Check Deployment for details."
+			}
+		}
 		api.JSON(w, http.StatusCreated, project)
 	}
 }

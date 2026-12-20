@@ -1,7 +1,10 @@
+import type { BuildUsage } from './api';
+
 export type TurnEvent =
 	| { type: 'thread'; threadId: string }
 	| { type: 'delta'; text: string }
 	| { type: 'tool'; name: string; status?: string }
+	| { type: 'usage'; usage: BuildUsage }
 	| { type: 'done' };
 
 const maxEventLength = 1024 * 1024;
@@ -23,6 +26,11 @@ function parseEvent(line: string): TurnEvent {
 		case 'tool':
 			if (typeof event.name === 'string') {
 				return { type: 'tool', name: event.name, status: typeof event.status === 'string' ? event.status : undefined };
+			}
+			break;
+		case 'usage':
+			if (event.usage && typeof event.usage === 'object') {
+				return { type: 'usage', usage: event.usage as BuildUsage };
 			}
 			break;
 		case 'done':

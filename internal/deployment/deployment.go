@@ -34,13 +34,14 @@ var (
 )
 
 type Handler struct {
-	DB         *sql.DB
-	Workspace  string
-	StateDir   string
-	Origin     string
-	Audit      audit.Store
-	Workloads  platform.WorkloadManager
-	operations *operations
+	DB                *sql.DB
+	Workspace         string
+	StateDir          string
+	Origin            string
+	Audit             audit.Store
+	Workloads         platform.WorkloadManager
+	ExcludedListeners []string
+	operations        *operations
 }
 
 type state struct {
@@ -55,9 +56,9 @@ type result struct {
 
 func staticOriginURL(origin string) (*url.URL, error) {
 	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil ||
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil ||
 		parsed.Path != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" ||
-		strings.Contains(origin, "#") || !dnsHostname(parsed.Hostname()) || !strings.Contains(parsed.Hostname(), ".") {
+		strings.Contains(origin, "#") {
 		return nil, errUnavailable
 	}
 	if strings.Contains(parsed.Host, ":") {
@@ -65,6 +66,21 @@ func staticOriginURL(origin string) (*url.URL, error) {
 		if err != nil || port < 1 || port > 65535 {
 			return nil, errUnavailable
 		}
+	}
+	switch parsed.Scheme {
+	case "https":
+		if !dnsHostname(parsed.Hostname()) || !strings.Contains(parsed.Hostname(), ".") {
+			return nil, errUnavailable
+		}
+	case "http":
+		host := parsed.Hostname()
+		ip := net.ParseIP(host)
+		isLoopback := strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback() && ip.String() == host)
+		if !isLoopback || parsed.Port() == "" {
+			return nil, errUnavailable
+		}
+	default:
+		return nil, errUnavailable
 	}
 	return parsed, nil
 }
@@ -97,8 +113,16 @@ func (h Handler) Validate(dashboardOrigin string) error {
 		return errUnavailable
 	}
 	dashboardHost := strings.TrimSuffix(dashboard.Hostname(), ".")
-	if (net.ParseIP(dashboardHost) == nil && !dnsHostname(dashboardHost)) ||
-		strings.EqualFold(dashboardHost, origin.Hostname()) || !filepath.IsAbs(h.StateDir) {
+	if net.ParseIP(dashboardHost) == nil && !dnsHostname(dashboardHost) {
+		return errUnavailable
+	}
+	if origin.Scheme == "https" && strings.EqualFold(dashboardHost, origin.Hostname()) {
+		return errUnavailable
+	}
+	if origin.Scheme == "http" && strings.EqualFold(dashboard.Host, origin.Host) {
+		return errUnavailable
+	}
+	if !filepath.IsAbs(h.StateDir) {
 		return errUnavailable
 	}
 	info, err := os.Lstat(h.StateDir)
@@ -108,8 +132,16 @@ func (h Handler) Validate(dashboardOrigin string) error {
 	return nil
 }
 
+func (h *Handler) Init() {
+	if h.operations == nil {
+		h.operations = &operations{}
+	}
+}
+
 func (h Handler) Routes(router chi.Router) {
-	h.operations = &operations{}
+	if h.operations == nil {
+		h.operations = &operations{}
+	}
 	router.Get("/projects/{id}/deployment", h.get)
 	router.Post("/projects/{id}/deployment", h.change)
 	router.Post("/projects/{id}/deployment/cancel", h.cancelOperation)
@@ -200,6 +232,17 @@ func (h Handler) result(id string, next state) result {
 		address = h.Origin + "/p/" + id + "/"
 	}
 	return result{state: next, URL: address}
+}
+
+func (h Handler) workloadLiveURL(id string, port int) string {
+	if port <= 0 {
+		return ""
+	}
+	if origin, err := staticOriginURL(h.Origin); err == nil &&
+		origin.Scheme == "http" && strings.EqualFold(origin.Hostname(), "localhost") {
+		return origin.Scheme + "://" + strings.ToLower(id) + "." + origin.Host + "/"
+	}
+	return "http://127.0.0.1:" + strconv.Itoa(port) + "/"
 }
 
 func (h Handler) projectDirectory(id string) string {

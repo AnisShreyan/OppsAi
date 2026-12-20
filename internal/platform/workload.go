@@ -29,7 +29,7 @@ type WorkloadConfig struct {
 
 func (c WorkloadConfig) Valid() bool {
 	switch c.Runtime {
-	case "node", "go", "python", "docker", "stack":
+	case "node", "go", "python", "rust", "php", "docker", "stack":
 	default:
 		return false
 	}

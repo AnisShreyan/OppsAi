@@ -1741,6 +1741,163 @@ progress::-moz-progress-bar {
 	row-gap: 0;
 	margin: 0;
 }
+.codex-intro {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	background: linear-gradient(115deg, var(--accent-soft), var(--surface) 65%);
+}
+.codex-intro h3 {
+	font-size: 21px;
+}
+.codex-intro p {
+	margin: 4px 0 0;
+}
+.codex-mark {
+	display: grid;
+	place-items: center;
+	flex: 0 0 44px;
+	height: 44px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	color: var(--accent);
+	background: var(--surface);
+}
+.codex-context .head {
+	flex-wrap: wrap;
+}
+.codex-index {
+	margin: 0;
+	font-size: 13px;
+}
+.codex-search,
+.codex-preview,
+.codex-provenance {
+	margin-top: 16px;
+	padding-top: 14px;
+	border-top: 1px solid var(--border);
+}
+.codex-search button {
+	justify-self: start;
+}
+.codex-preview,
+.codex-provenance {
+	display: grid;
+	gap: 8px;
+}
+.codex-preview h4,
+.codex-provenance h4 {
+	margin: 0;
+	font-size: 13px;
+}
+.rag-chunks {
+	display: grid;
+	gap: 8px;
+	max-height: 300px;
+	overflow: auto;
+}
+.rag-chunk {
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	padding: 8px 10px;
+	background: var(--soft);
+}
+.rag-chunk summary {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	cursor: pointer;
+	font-size: 13px;
+}
+.rag-chunk summary small {
+	margin-left: auto;
+}
+.rag-chunk[open] {
+	border-color: var(--accent);
+}
+.rag-chunk pre {
+	margin-top: 8px;
+}
+.build-card {
+	container-type: inline-size;
+}
+.build-card h3 {
+	padding-bottom: 16px;
+	border-bottom: 1px solid var(--border);
+}
+.build-card h3 svg {
+	color: var(--accent);
+}
+.model-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+	align-items: start;
+	gap: 16px;
+}
+.model-row label,
+.build-card .form > label {
+	display: grid;
+	gap: 7px;
+}
+.model-row label:only-child {
+	grid-column: 1 / -1;
+}
+.model-row select,
+.build-card textarea {
+	width: 100%;
+	font-weight: 400;
+}
+.model-row select {
+	height: 42px;
+}
+.model-row small {
+	font-weight: 400;
+	line-height: 1.45;
+}
+.build-card textarea {
+	min-height: 124px;
+	padding: 12px;
+	line-height: 1.55;
+}
+@container (max-width: 460px) {
+	.model-row {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.build-card .actions .button {
+		width: 100%;
+	}
+}
+.model-loader {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px dashed var(--border);
+	border-radius: 8px;
+	background: var(--soft);
+	color: var(--muted);
+	font-size: 13px;
+}
+.build-card .form {
+	margin-top: 18px;
+	gap: 18px;
+}
+.build-files {
+	display: grid;
+	gap: 12px;
+	margin: 12px 0;
+}
+.build-file {
+	display: grid;
+	gap: 6px;
+}
+.build-file-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13px;
+}
 @media (min-width: 721px) {
 	.quick button {
 		min-height: 32px;

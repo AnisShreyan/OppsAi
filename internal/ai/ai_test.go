@@ -61,6 +61,8 @@ while IFS= read -r line; do
     *'"method":"account/rateLimits/read"'*)
       [ "$account" = '{"type":"chatgpt"}' ]
       printf '{"id":%s,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":0}},"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1797242400},"secondary":{"usedPercent":35,"windowDurationMins":10080}},"codex-mini":{"limitName":"Mini","primary":{"usedPercent":12,"windowDurationMins":60}}}}}\n' "$id" ;;
+    *'"method":"model/list"'*)
+      printf '{"id":%s,"result":{"data":[{"id":"o4-mini","model":"o4-mini","displayName":"o4-mini","description":"Fast reasoning","isDefault":false,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Quick"},{"reasoningEffort":"high","description":"Thorough"}]},{"id":"gpt-5-codex","model":"gpt-5-codex","displayName":"GPT-5 Codex","description":"Default coding model","isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium","description":"Balanced"}]},{"id":"secret-hidden","model":"secret-hidden","displayName":"Hidden","description":"","hidden":true,"isDefault":false,"defaultReasoningEffort":"low","supportedReasoningEfforts":[]}],"nextCursor":null}}\n' "$id" ;;
     *'"method":"account/read"'*)
       printf '{"id":%s,"result":{"account":%s}}\n' "$id" "$account" ;;
     *'"method":"account/login/cancel"'*'"loginId":"login-id"'*)
@@ -81,6 +83,7 @@ while IFS= read -r line; do
         usage) error='{"usageLimitExceeded":{"limit":"codex"}}' ;;
         *)
           printf '{"method":"item/agentMessage/delta","params":{"threadId":"thread-id","turnId":"turn-id","delta":"Advisory response"}}\n'
+          printf '{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-id","turnId":"turn-id","tokenUsage":{"last":{"inputTokens":120,"cachedInputTokens":40,"outputTokens":55,"reasoningOutputTokens":10,"totalTokens":175},"modelContextWindow":200000}}}\n'
           printf '{"method":"turn/completed","params":{"threadId":"thread-id","turn":{"id":"turn-id","status":"completed"}}}\n'
           continue ;;
       esac
@@ -139,7 +142,8 @@ func TestPersonalLoginTurnRestoreDisconnect(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 3 || events[0].ThreadID != "thread-id" || events[1].Text != "Advisory response" || events[2].Type != "done" {
+	if len(events) != 4 || events[0].ThreadID != "thread-id" || events[1].Text != "Advisory response" ||
+		events[2].Type != "usage" || events[2].Usage == nil || events[2].Usage.TotalTokens != 175 || events[3].Type != "done" {
 		t.Fatalf("turn events: %+v", events)
 	}
 	if !c.Status().InferenceVerified {
@@ -364,5 +368,44 @@ func TestCodexUsageRPC(t *testing.T) {
 	}
 	if _, err := c.usage(ctx); err != errUsageAccount {
 		t.Fatalf("API key usage: %v", err)
+	}
+}
+
+func TestCodexModelsAndSelectedTurn(t *testing.T) {
+	c := mockCodex(t, "success")
+	ctx := context.Background()
+	if err := c.Connect(ctx, "sk-test-key-in-memory"); err != nil {
+		t.Fatal(err)
+	}
+	models, err := c.Models(ctx)
+	if err != nil || len(models) != 2 || !models[0].IsDefault || models[0].Model != "gpt-5-codex" || models[1].Model != "o4-mini" {
+		t.Fatalf("models: %+v, %v", models, err)
+	}
+	var events []Event
+	if err := c.TurnWithOptions(ctx, TurnOptions{Prompt: "Check", Model: "o4-mini", Effort: "high"}, func(event Event) error {
+		events = append(events, event)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 || events[2].Type != "usage" || events[2].Usage.TotalTokens != 175 {
+		t.Fatalf("selected turn events: %+v", events)
+	}
+	if err := c.TurnWithOptions(ctx, TurnOptions{Prompt: "Check", Model: "bad model!"}, func(Event) error { return nil }); err == nil {
+		t.Fatal("expected invalid model name to be rejected")
+	}
+
+	// Concurrent Models + usage RPCs must serialize cleanly without returning errBusy.
+	if _, err := c.StartPersonalLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, c, func(s Status) bool { return s.Connected })
+	errs := make(chan error, 2)
+	go func() { _, err := c.Models(ctx); errs <- err }()
+	go func() { _, err := c.usage(ctx); errs <- err }()
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent RPC failed: %v", err)
+		}
 	}
 }
