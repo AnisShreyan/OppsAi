@@ -2,9 +2,23 @@
 
 OppsAi is a self-hosted Linux VPS management panel. The Go dashboard embeds a SvelteKit frontend and stores settings, sessions, projects, incidents, and audit events in SQLite. A separate agent handles restricted Linux operations over a Unix socket.
 
-**[Download v0.1.0-alpha for Linux AMD64 and ARM64 (35 MiB)](https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha/oppsai_0.1.0-alpha_linux_test.tar.gz)** · [GitHub release](https://github.com/AnisShreyan/OppsAi/releases/tag/v0.1.0-alpha) · [Installation guide](#install-oppsai)
+**[Download v0.1.0-alpha.1 for Linux AMD64 and ARM64 (35 MiB)](https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.1/oppsai_0.1.0-alpha.1_linux_test.tar.gz)** · [GitHub release](https://github.com/AnisShreyan/OppsAi/releases/tag/v0.1.0-alpha.1) · [Installation guide](#install-oppsai)
 
 This GitHub prerelease is for disposable test VMs. Choose the Linux test archive under Assets. The source code downloads are for developers. The archive includes both architectures and requires no source build. The bundled README predates public distribution. Use the download instructions below. See the [release readiness report](docs/release-readiness.md), [compatibility matrix](docs/compatibility.md), and [security model](docs/security.md).
+
+## Update an existing VPS
+
+For a managed **v0.1.0-alpha → v0.1.0-alpha.1** installation, use the command below over SSH. The two preview archives have different signing keys. This script pins the new archive digest and verifies its installer and signed payload before upgrading in place. Do not uninstall or run the fresh installer.
+
+Take a VPS snapshot first. Pause project writes and deployments, close active dashboard terminals and allow enough free space for a workspace copy, SQLite snapshot and release files. Requires Bash, curl, Python 3 and sudo. As root, omit `sudo`.
+
+```sh
+update=$(curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/AnisShreyan/OppsAi/2cae6cd172988369df3462adf0a68f2d0aece006/scripts/update-alpha.sh) && sudo bash -c "$update" oppsai
+```
+
+The updater backs up `/etc/oppsai`, the guided Nginx site if present and the configured workspace under `/var/backups/oppsai-alpha.*`. It stops the dashboard briefly, snapshots SQLite under `/var/lib/oppsai/update-backup.*`, switches releases and checks both services. Keep the printed paths private and copy backups off the VPS. External volumes and databases need separate backups.
+
+Open the same dashboard URL with your existing login, check projects and settings, then run `sudo -u oppsai oppsai doctor`. In-memory chats and terminal connections end at restart. Reconnect API keys. If activation fails, the installer attempts to restore the previous binaries and leaves services stopped for [database recovery](docs/install.md#recover-a-failed-or-interrupted-upgrade). Never clear a recovery marker before checking the snapshot.
 
 ## One-command installation
 
@@ -15,12 +29,12 @@ For access at **https://panel.example.com/** without a port, point your own DNS 
 Paste this line into the **VPS terminal** and press Enter.
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/712d5cae74c518739a9393cc75cca9257c741a4f/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/2cae6cd172988369df3462adf0a68f2d0aece006/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
 ```
 
-1. The [installer script](https://raw.githubusercontent.com/AnisShreyan/OppsAi/712d5cae74c518739a9393cc75cca9257c741a4f/scripts/get-oppsai.sh) checks the host, downloads the 35 MiB package from GitHub Releases and verifies its pinned SHA-256 and signatures. To check the download without installing, append ` --verify-only` to the command.
+1. The [installer script](https://raw.githubusercontent.com/AnisShreyan/OppsAi/2cae6cd172988369df3462adf0a68f2d0aece006/scripts/get-oppsai.sh) checks the host, downloads the 35 MiB package from GitHub Releases and verifies its pinned SHA-256 and signatures. To check the download without installing, append ` --verify-only` to the command.
 2. Enter your sudo password if asked. Choose a dashboard username and enter a unique password of at least 12 bytes twice. Password input stays hidden. Setup enables the dashboard and agent at boot.
-   If the password is too short or confirmation fails, setup retries. The published alpha asks for the username again on retry. New source builds retain the username.
+   If the password is too short or confirmation fails, setup retries. Your username is retained.
 3. Answer **y** to install Codex CLI and bubblewrap if you want the assistant. At the domain prompt, enter just the hostname, such as `panel.example.com`. Setup installs Nginx and Certbot, requests a public Let's Encrypt certificate and configures the dashboard at the root path. Follow Certbot's prompts. After the health check passes, open the HTTPS URL printed by setup. Sign in with your dashboard credentials. HTTP redirects to HTTPS.
 4. For SSH-only access, press Enter at the domain prompt. Use the [SSH tunnel instructions](#first-login-and-acceptance-checks). You can rerun the command when DNS is ready. Existing custom origins and an existing `/etc/nginx/conf.d/oppsai.conf` require manual review.
 
@@ -31,7 +45,7 @@ If certificate issuance fails, check DNS and ports 80/443. The dashboard retains
 On the VPS, run this as root or a sudo user. It installs missing Codex CLI 0.172.0 and bubblewrap, checks the executable as `oppsai` and restarts the dashboard. Active terminal sessions may disconnect.
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/712d5cae74c518739a9393cc75cca9257c741a4f/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --codex-only
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/2cae6cd172988369df3462adf0a68f2d0aece006/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --codex-only
 ```
 
 Refresh the dashboard and reconnect in Assistant. Existing executables and custom `codexBinary` settings are preserved. If the configured path is invalid or under a private home directory, correct it in `/etc/oppsai/config.json` to `/usr/local/bin/codex` and retry. See [assistant setup](docs/assistant.md).
@@ -70,23 +84,23 @@ For an offline test, provision these dependencies before disconnecting. A standa
 
 ### Test installation from one archive
 
-The file `oppsai_0.1.0-alpha_linux_test.tar.gz` contains both Linux builds, the embedded dashboard, management agent, units, default configuration, pinned installer, signed checksums, test public key and documentation. The installer selects the CPU automatically. The one-use signing key is discarded. **Verify the outer SHA-256 against the digest supplied independently by the builder** before extracting. A key shipped inside the archive cannot authenticate its source.
+The file `oppsai_0.1.0-alpha.1_linux_test.tar.gz` contains both Linux builds, the embedded dashboard, management agent, units, default configuration, pinned installer, signed checksums, test public key and documentation. The installer selects the CPU automatically. The one-use signing key is discarded. **Verify the outer SHA-256 against the digest supplied independently by the builder** before extracting. A key shipped inside the archive cannot authenticate its source.
 
 Connect with `ssh -t admin@your-vps`, replacing the destination with your VM login. After preparing the host, download the archive directly on the VM as your regular user.
 
 ```sh
 cd "$HOME" &&
   curl --disable --fail --show-error --location --proto '=https' --proto-redir '=https' \
-    --output oppsai_0.1.0-alpha_linux_test.tar.gz \
-    https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha/oppsai_0.1.0-alpha_linux_test.tar.gz
+    --output oppsai_0.1.0-alpha.1_linux_test.tar.gz \
+    https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.1/oppsai_0.1.0-alpha.1_linux_test.tar.gz
 ```
 
-For an offline VM, download on your workstation and transfer with `scp oppsai_0.1.0-alpha_linux_test.tar.gz admin@your-vps:`.
+For an offline VM, download on your workstation and transfer with `scp oppsai_0.1.0-alpha.1_linux_test.tar.gz admin@your-vps:`.
 
-**SHA-256 for this public preview** (built from [4f3aab6](https://github.com/AnisShreyan/OppsAi/commit/4f3aab62bbe9e42e9b9a31a15b2c0d72a47b25e1))
+**SHA-256 for this public preview**
 
 ```text
-ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e
+3a94e4a2d460ce9a737da0e3f67ae99dc91a4717ec5dab19ce87f67c1ca626e9
 ```
 
 Compare this value through an independent trusted channel before running the installer as root. Locally rebuilt archives have different digests. Use the value printed by your builder for those.
@@ -97,7 +111,7 @@ On the VM, run this block in Bash. Enter the trusted 64-character digest when pr
 (
   set -eu
   cd "$HOME"
-  name=oppsai_0.1.0-alpha_linux_test
+  name=oppsai_0.1.0-alpha.1_linux_test
   read -rp 'Expected SHA-256: ' digest
   [[ $digest =~ ^[0-9a-fA-F]{64}$ ]]
   printf '%s  %s\n' "$digest" "$name.tar.gz" | sha256sum -c -
@@ -106,7 +120,7 @@ On the VM, run this block in Bash. Enter the trusted 64-character digest when pr
   cd "$name"
   openssl dgst -sha256 -verify test.pub -signature install.sh.sig install.sh
   for arch in amd64 arm64; do
-    OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha "linux_$arch"
+    OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.1 "linux_$arch"
   done
 )
 ```
@@ -114,7 +128,7 @@ On the VM, run this block in Bash. Enter the trusted 64-character digest when pr
 Continue only after both platforms report success. Use a fresh directory if retrying extraction.
 
 ```sh
-cd "$HOME/oppsai_0.1.0-alpha_linux_test" &&
+cd "$HOME/oppsai_0.1.0-alpha.1_linux_test" &&
   sudo env OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh
 ```
 
@@ -122,7 +136,7 @@ Keep this directory to repeat the same installation. Each rebuild has a new test
 
 ### Production installation after release approval
 
-**v0.1.0-alpha does not include the production assets below.** Use a future approved signed release on a separate clean host. Never promote the test key or test installation. Obtain `oppsai-release.pub` through an independent trusted channel and confirm its fingerprint with the release operator. Put it in your home directory. Take a host snapshot and confirm SSH recovery access. The commands below require published [release assets](https://github.com/AnisShreyan/OppsAi/releases). Set the exact approved tag when available.
+**v0.1.0-alpha.1 does not include the production assets below.** Use a future approved signed release on a separate clean host. Never promote the test key or test installation. Obtain `oppsai-release.pub` through an independent trusted channel and confirm its fingerprint with the release operator. Put it in your home directory. Take a host snapshot and confirm SSH recovery access. The commands below require published [release assets](https://github.com/AnisShreyan/OppsAi/releases). Set the exact approved tag when available.
 
 ```bash
 (
@@ -211,7 +225,7 @@ Password reset revokes all sessions. Before an update, create a database snapsho
 sudo -u oppsai oppsai backup --output "/var/lib/oppsai/manual-$(date +%Y%m%d-%H%M%S).db"
 ```
 
-On an official installation, run `sudo oppsai update NEW_TAG` with an exact newer signed tag. Repeat the health and login checks. If activation fails or an update is interrupted, follow [database and binary recovery](docs/install.md#recover-a-failed-or-interrupted-upgrade) before clearing any pending marker.
+For future production releases using the same signing key, run `sudo oppsai update NEW_TAG` with an exact newer signed tag. Repeat the health and login checks. If activation fails or an update is interrupted, follow [database and binary recovery](docs/install.md#recover-a-failed-or-interrupted-upgrade) before clearing any pending marker.
 
 To remove the services and binaries after backing up, run `sudo oppsai uninstall --yes`. Accounts, configuration, credentials, backups and project data remain. Destroy the disposable VM to discard all test data.
 

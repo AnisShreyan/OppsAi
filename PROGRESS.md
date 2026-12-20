@@ -471,3 +471,4 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 ### v0.1.0-alpha.1 release preparation
 
 - `npm --prefix web ci`, `npm --prefix web run check` (0 warnings/errors), `npm --prefix web run build`, `go test -tags frontend ./...`, `go vet -tags frontend ./...`, `npm --prefix web test` (18 passed), and `bash -n` on both guided scripts passed on macOS ARM64. Reused the verified alpha.1 archive above. The public alpha packages have different one-use keys, so the guided update verifies the new package independently before invoking its managed update mode.
+- Public release run 50664615354 passed on native Ubuntu 24.04 AMD64 and ARM64 using the actual old and new packages. Both verified login, project, file, settings, backups, and repeat invocation. GitHub API release digests matched local SHA-256. Downloaded both updater URLs with curl and checked against scripts/update-alpha.sh. No user VPS accessed.
