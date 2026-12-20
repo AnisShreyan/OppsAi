@@ -15,16 +15,26 @@ For access at **https://panel.example.com/** without a port, point your own DNS 
 Paste this line into the **VPS terminal** and press Enter.
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/81178398107b1adfa70071f762d88b61301ba2d5/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/712d5cae74c518739a9393cc75cca9257c741a4f/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
 ```
 
-1. The [installer script](https://raw.githubusercontent.com/AnisShreyan/OppsAi/81178398107b1adfa70071f762d88b61301ba2d5/scripts/get-oppsai.sh) checks the host, downloads the 35 MiB package from GitHub Releases and verifies its pinned SHA-256 and signatures. To check the download without installing, append ` --verify-only` to the command.
+1. The [installer script](https://raw.githubusercontent.com/AnisShreyan/OppsAi/712d5cae74c518739a9393cc75cca9257c741a4f/scripts/get-oppsai.sh) checks the host, downloads the 35 MiB package from GitHub Releases and verifies its pinned SHA-256 and signatures. To check the download without installing, append ` --verify-only` to the command.
 2. Enter your sudo password if asked. Choose a dashboard username and enter a unique password of at least 12 bytes twice. Password input stays hidden. Setup enables the dashboard and agent at boot.
    If the password is too short or confirmation fails, setup retries. The published alpha asks for the username again on retry. New source builds retain the username.
-3. At the domain prompt, enter just the hostname, such as `panel.example.com`. Setup installs Nginx and Certbot, requests a public Let's Encrypt certificate and configures the dashboard at the root path. Follow Certbot's prompts. After the health check passes, open the HTTPS URL printed by setup. Sign in with your dashboard credentials. HTTP redirects to HTTPS.
+3. Answer **y** to install Codex CLI and bubblewrap if you want the assistant. At the domain prompt, enter just the hostname, such as `panel.example.com`. Setup installs Nginx and Certbot, requests a public Let's Encrypt certificate and configures the dashboard at the root path. Follow Certbot's prompts. After the health check passes, open the HTTPS URL printed by setup. Sign in with your dashboard credentials. HTTP redirects to HTTPS.
 4. For SSH-only access, press Enter at the domain prompt. Use the [SSH tunnel instructions](#first-login-and-acceptance-checks). You can rerun the command when DNS is ready. Existing custom origins and an existing `/etc/nginx/conf.d/oppsai.conf` require manual review.
 
 If certificate issuance fails, check DNS and ports 80/443. The dashboard retains loopback access. If proxy activation fails, check the reported backup and `sudo nginx -t`. See [troubleshooting](#troubleshooting). Before uninstalling an automatically proxied dashboard, move its `/etc/nginx/conf.d/oppsai.conf` outside the Nginx configuration directory, run `sudo nginx -t && sudo systemctl reload nginx` and review certificate renewal with `sudo certbot certificates`. Uninstallation leaves Nginx and Certbot installed.
+
+### Repair “Codex App Server is unavailable”
+
+On the VPS, run this as root or a sudo user. It installs missing Codex CLI 0.172.0 and bubblewrap, checks the executable as `oppsai` and restarts the dashboard. Active terminal sessions may disconnect.
+
+```sh
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/712d5cae74c518739a9393cc75cca9257c741a4f/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --codex-only
+```
+
+Refresh the dashboard and reconnect in Assistant. Existing executables and custom `codexBinary` settings are preserved. If the configured path is invalid or under a private home directory, correct it in `/etc/oppsai/config.json` to `/usr/local/bin/codex` and retry. See [assistant setup](docs/assistant.md).
 
 ## Dashboard features
 

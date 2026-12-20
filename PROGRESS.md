@@ -458,3 +458,7 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - `go test -tags frontend ./cmd/oppsai`, `go test -tags frontend ./...`, `go vet -tags frontend ./...`, `bash -n scripts/get-oppsai.sh` and `git diff --check` passed. Tests cover short input, mismatch, valid input and EOF.
 - Disposable Ubuntu 24.04 ARM64 Docker container only: installed nginx and certbot, ran `nginx -t`, tested HTTP redirect and HTTPS / with curl and a local certificate, and exercised config preservation and health verification using a Python loopback server. Stubbed systemctl, apt and certificate issuance in the configuration test. No public ACME, reboot or live VPS install tested. Final host guard passed nginx -t.
 - Existing alpha archive unchanged. The guided command retries the published CLI on its two password errors, repeating username entry. New builds retry password only. No production release change.
+
+### 2026-12-20 — Codex repair
+
+- `bash -n scripts/get-oppsai.sh` passed. Checked official rust-v0.172.0 Linux musl SHA-256 values via GitHub API. In disposable Ubuntu ARM64 Docker, downloaded the official archive and tested the helper with cached download, apt, restart and doctor stubs. Real digest, extraction, `runuser -u oppsai -- /usr/local/bin/codex --version` and App Server initialize passed. Confirmed Nginx helper and domain validation still load in Linux Bash. No live VPS, full systemd restart, AMD64 execution or sign-in tested.
