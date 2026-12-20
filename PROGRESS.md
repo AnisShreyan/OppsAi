@@ -441,3 +441,9 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - GitHub Actions API reported CI success for 4f3aab6. Copied the previously verified dual-architecture archive unchanged into downloads/ and confirmed its recorded digest with `sha256sum -c -`. Added direct download, offline transfer and verification to README.md. The embedded guide is the original build snapshot.
 - Public test distribution only. No change to production readiness, signing or lifecycle evidence.
 - Verified the public commit-specific download with `curl -fsSL` piped to `sha256sum`. Its digest matches. Pinned both README URLs to a0ca7c6 because the branch URL returned HTTP 404 immediately after upload.
+
+### 2026-12-20 — GitHub prerelease v0.1.0-alpha
+
+- CI 50656594345 passed for f589fe2. One-time GitHub Actions run 50657052050 checked the original package digest and published the prerelease with `gh release create`. Removed the temporary workflow after success.
+- `git ls-remote origin refs/tags/v0.1.0-alpha` returned f589fe2. GitHub releases API confirmed a public prerelease with one 36,909,945-byte Linux test asset matching the previously recorded SHA-256. Updated both README download links. No production signing or new reboot tests.
+- Downloaded the GitHub release URL with `curl -fsSL` and piped into `sha256sum`. The complete download matched ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e.
