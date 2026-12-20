@@ -429,3 +429,9 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 1. Run the Track E smoke test with `--live-key` for successful streamed inference using an authorized Platform project key. With an authorized ChatGPT Plus or Pro account, verify device-code authorization, a streamed turn, service restart and restore, and explicit disconnect.
 2. Run the Track D acceptance suite against an authorized staging ingress with public DNS and ACME.
 3. Configure the official signing key and bootstrap host after release gates pass. Local packages are under `dist/v0.1.0-alpha`.
+
+### 2026-12-20 — Single offline test archive
+
+- On macOS ARM64 with Node 26.15.0 and Go 1.27.5, `npm --prefix web ci` (fsevents script warning), `npm --prefix web run check` (zero errors/warnings), `npm --prefix web run build`, `go test -tags frontend ./...` and `go vet -tags frontend ./...` passed.
+- `bash scripts/package-local.sh` built both CPU packages and verified signatures and embedded installers. Final archive SHA-256 ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e. One-use test key only.
+- Docker bind mounts did not expose the file. Streamed it over stdin to `docker run --rm -i oppsai-local-systemd:ubuntu24.04 bash -ec` and ran the README verification block with HOME=/tmp. Digest, installer signature, both --verify-only checks and README hash comparison passed. No live systemd install, native AMD64 lifecycle, production signing or publication in this run. Release status unchanged.

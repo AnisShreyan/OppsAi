@@ -17,6 +17,169 @@ The current target is **v0.1.0-alpha**. See the [release readiness report](docs/
 
 Managed stacks support one HTTP app and up to three companion containers with per-release ephemeral storage. Compose source requires a separate runtime. See the [project API and runtime requirements](docs/api.md#managed-project-releases).
 
+## Install OppsAi
+
+**v0.1.0-alpha is a private test build.** Use the single test archive on a disposable VM. Production deployment is pending native AMD64 lifecycle acceptance, protected signing, bootstrap verification and publication approval. Check [release readiness](docs/release-readiness.md) before deploying.
+
+### Prepare the Linux host
+
+Use a fresh Ubuntu 24.04 or Debian 13 server running systemd, with an SSH account that can use sudo and a terminal. Both x86_64 (AMD64) and aarch64 (ARM64) are supported targets. Allow at least 512 MiB free on each installation and data filesystem plus space for projects and backups. Keep TCP 8088 free and private. Go and Node.js are only needed on a build machine.
+
+```sh
+uname -m
+cat /etc/os-release
+ps -p 1 -o comm=
+df -h /usr/local /var/lib /srv
+sudo apt-get update
+sudo apt-get install -y bash ca-certificates curl openssl tar gzip coreutils util-linux passwd diffutils mawk
+```
+
+For an offline test, provision these dependencies before disconnecting. A standard container without systemd can verify archives but cannot run the full installation.
+
+### Test installation from one archive
+
+The file `oppsai_0.1.0-alpha_linux_test.tar.gz` contains both Linux builds, the embedded dashboard, management agent, units, default configuration, pinned installer, signed checksums, test public key and documentation. The installer selects the CPU automatically. The one-use signing key is discarded. **Verify the outer SHA-256 against the digest supplied independently by the builder** before extracting. A key shipped inside the archive cannot authenticate its source.
+
+From the build machine, replace the SSH destination throughout this guide. If you already have the archive, run the copy command from its directory.
+
+```sh
+cd dist
+scp oppsai_0.1.0-alpha_linux_test.tar.gz admin@your-vps:
+ssh -t admin@your-vps
+```
+
+On the VM, run this block in Bash. Enter the trusted 64-character digest when prompted. The block ends after verification and makes no service changes.
+
+```bash
+(
+  set -eu
+  cd "$HOME"
+  name=oppsai_0.1.0-alpha_linux_test
+  read -rp 'Expected SHA-256: ' digest
+  [[ $digest =~ ^[0-9a-fA-F]{64}$ ]]
+  printf '%s  %s\n' "$digest" "$name.tar.gz" | sha256sum -c -
+  mkdir -m 700 "$name"
+  tar -xzf "$name.tar.gz" -C "$name" --strip-components=1
+  cd "$name"
+  openssl dgst -sha256 -verify test.pub -signature install.sh.sig install.sh
+  for arch in amd64 arm64; do
+    OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha "linux_$arch"
+  done
+)
+```
+
+Continue only after both platforms report success. Use a fresh directory if retrying extraction.
+
+```sh
+cd "$HOME/oppsai_0.1.0-alpha_linux_test" &&
+  sudo env OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh
+```
+
+Keep this directory to repeat the same installation. Each rebuild has a new test key. Use a fresh VM for a different build.
+
+### Production installation after release approval
+
+Use an approved signed release on a separate clean host. Never promote the test key or test installation. Obtain `oppsai-release.pub` through an independent trusted channel and confirm its fingerprint with the release operator. Put it in your home directory. Take a host snapshot and confirm SSH recovery access. The commands below require published [release assets](https://github.com/AnisShreyan/OppsAi/releases). Set the exact approved tag when available.
+
+```bash
+(
+  set -eu
+  tag=v0.1.0-alpha
+  release="https://github.com/AnisShreyan/OppsAi/releases/download/$tag"
+  cd "$(mktemp -d)"
+  curl --disable --fail-early --fail --show-error --silent --location --tlsv1.2 \
+    --proto '=https' --proto-redir '=https' \
+    --output install.sh "$release/install.sh" \
+    --output install.sh.sig "$release/install.sh.sig"
+  openssl dgst -sha256 -verify "$HOME/oppsai-release.pub" -signature install.sh.sig install.sh
+  sudo bash ./install.sh --version "$tag"
+)
+```
+
+The authenticated installer downloads the signed manifest and matching CPU archive, then verifies the signature and digest before installation. Stop on any verification failure. For production hosts without outbound access, follow [offline release verification](docs/install.md#verify-and-install-offline) using official artifacts.
+
+#### Single offline production package
+
+After release approval, transfer the official `oppsai_0.1.0-alpha_linux_offline.tar.gz` and its detached `.sig` to your home directory. Obtain the public key separately as above. Adjust the tag to match the approved release. Verify the outer signature before extracting anything.
+
+```bash
+(
+  set -eu
+  tag=v0.1.0-alpha
+  file="$HOME/oppsai_${tag#v}_linux_offline.tar.gz"
+  key="$HOME/oppsai-release.pub"
+  openssl dgst -sha256 -verify "$key" -signature "$file.sig" "$file"
+  cd "$(mktemp -d)"
+  tar -xzf "$file"
+  openssl dgst -sha256 -verify "$key" -signature install.sh.sig install.sh
+  for arch in amd64 arm64; do
+    OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only "$tag" "linux_$arch"
+  done
+  sudo env OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --version "$tag"
+)
+```
+
+### First login and acceptance checks
+
+At the terminal prompts, create the dashboard administrator. Use 3–64 ASCII letters or digits for the username, with dots, underscores and hyphens allowed after the first character. Enter a unique password of at least 12 bytes twice. Password entry is hidden. A repeat installation preserves credentials and configuration.
+
+The installer enables both services at boot. The dashboard runs as `oppsai`, the terminal as `oppsai-shell`, and the privileged agent exposes restricted operations through `/run/oppsai-agent/agent.sock`. Check the server before signing in.
+
+```sh
+sudo systemctl is-enabled oppsai.service oppsai-agent.service
+sudo systemctl is-active oppsai.service oppsai-agent.service
+sudo -u oppsai oppsai doctor
+```
+
+Expect both services enabled and active, and a healthy dashboard report. On your **workstation**, keep this tunnel open in a separate terminal.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8088:127.0.0.1:8088 admin@your-vps
+```
+
+Open [http://127.0.0.1:8088](http://127.0.0.1:8088), sign in and reload. On the test VM, create an empty project, save and reopen a file, and run `whoami` in Terminal. Expect `oppsai-shell`. Reboot the VM, reconnect the tunnel and repeat the health checks to confirm persistence.
+
+### Production access and optional features
+
+Keep the SSH tunnel for private access. For HTTPS, point your dashboard DNS name to the server and configure a trusted reverse proxy with TLS, Host forwarding and WebSocket upgrades. For example, add this block to an existing Caddy configuration using your own domain.
+
+```caddyfile
+dashboard.example.com {
+    reverse_proxy 127.0.0.1:8088
+}
+```
+
+Validate and reload the proxy. In `/etc/oppsai/config.json` change only `origin` to `https://dashboard.example.com`, retaining `listen` at `127.0.0.1:8088`. Run `sudo oppsai restart`, repeat the health checks and sign in at the configured HTTPS URL. Restrict dashboard access to trusted networks. Keep the agent socket private.
+
+AI is optional. [Assistant setup](docs/assistant.md), [static hosting](docs/install.md#publish-static-projects-through-an-existing-https-proxy) and [rootless Podman and domain setup](docs/tracks/D-projects.md) describe additional dependencies and configuration. These external services are excluded from the package.
+
+### Operations, backups and removal
+
+```sh
+sudo oppsai status
+sudo oppsai logs
+sudo oppsai restart
+sudo -u oppsai oppsai password-reset
+```
+
+Password reset revokes all sessions. Before an update, create a database snapshot and separately back up configuration in `/etc/oppsai` and projects in `/srv/oppsai/projects`. Store backups securely off-host and test restoration.
+
+```sh
+sudo -u oppsai oppsai backup --output "/var/lib/oppsai/manual-$(date +%Y%m%d-%H%M%S).db"
+```
+
+On an official installation, run `sudo oppsai update NEW_TAG` with an exact newer signed tag. Repeat the health and login checks. If activation fails or an update is interrupted, follow [database and binary recovery](docs/install.md#recover-a-failed-or-interrupted-upgrade) before clearing any pending marker.
+
+To remove the services and binaries after backing up, run `sudo oppsai uninstall --yes`. Accounts, configuration, credentials, backups and project data remain. Destroy the disposable VM to discard all test data.
+
+### Troubleshooting
+
+- **Signature or checksum failure** — Stop and obtain a complete matching bundle and trusted digest or release key.
+- **No controlling terminal** — Reconnect with `ssh -t` and run the installer interactively.
+- **Service startup failure** — Check `sudo journalctl -u oppsai -u oppsai-agent -n 100 --no-pager`, port availability, free space and the doctor report.
+- **Login loops** — Check the exact configured origin and browser support for Secure cookies on loopback HTTP, or use trusted HTTPS.
+- **Unmanaged paths** — Inspect previous installations and preserve their data before moving anything. See [installation and upkeep](docs/install.md).
+
 ## Build from source
 
 Requirements are Go 1.27.5 and a Node.js version compatible with the locked frontend dependencies. The CI configuration uses Node.js 24. Production needs the embedded Go binaries and the Linux prerequisites in the [installation guide](docs/install.md).
@@ -26,16 +189,8 @@ npm --prefix web ci
 npm --prefix web run check
 npm --prefix web run build
 go test -tags frontend ./...
-CGO_ENABLED=0 go build -tags frontend -o dist/oppsai ./cmd/oppsai
-CGO_ENABLED=0 go build -o dist/oppsai-agent ./cmd/oppsai-agent
+go vet -tags frontend ./...
+bash scripts/package-local.sh
 ```
 
-Compile on Linux or set `GOOS=linux` and `GOARCH=arm64` or `amd64` for the build commands. `go test ./...` runs backend tests from a checkout before building the frontend.
-
-## Install a test package
-
-Follow the [installation guide](docs/install.md) to build a signed fixture and install it on a disposable Ubuntu or Debian systemd host. Open the loopback dashboard through SSH port forwarding and sign in using the administrator account created on the VPS.
-
-The same guide describes how to verify the official bootstrap before running it once the signed release is public.
-
-The dashboard works without an AI connection. See [assistant setup](docs/assistant.md) for the optional Codex App Server and API-key workflow.
+Run from the repository root with Bash, OpenSSL, tar supporting `--no-xattrs` and sha256sum. The packaging script cross-compiles both Linux targets, checks each signed payload, replaces the test archive in `dist/` and prints its SHA-256. Share that digest through a trusted channel. For release signing, use the [production runbook](docs/tracks/F-release.md#production-signing-setup).
