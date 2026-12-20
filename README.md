@@ -10,21 +10,21 @@ This GitHub prerelease is for disposable test VMs. Choose the Linux test archive
 
 Use a **fresh disposable Ubuntu 24.04 or Debian 13 VPS** running systemd on AMD64 or ARM64. This alpha is for testing only. Connect with `ssh -t USER@VPS` as root or a sudo user. You need Bash, curl, trusted CA certificates and the [standard host tools](#prepare-the-linux-host). If curl is missing, follow that preparation section first.
 
+For access at **https://panel.example.com/** without a port, point your own DNS hostname at the VPS first. Any A and AAAA records must reach this server. Allow inbound TCP 80 and 443, keep 8088 private and use a dedicated hostname. The guided installer configures Nginx and TLS. The offline package alone provides loopback access.
+
 Paste this line into the **VPS terminal** and press Enter.
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/59702c9e1ce211adb6b371f5cd93abb066a7336b/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/81178398107b1adfa70071f762d88b61301ba2d5/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
 ```
 
-1. The [installer script](https://raw.githubusercontent.com/AnisShreyan/OppsAi/59702c9e1ce211adb6b371f5cd93abb066a7336b/scripts/get-oppsai.sh) checks the host, downloads the 35 MiB package from GitHub Releases and verifies its pinned SHA-256 and signatures. To check the download without installing, append ` --verify-only` to the command.
+1. The [installer script](https://raw.githubusercontent.com/AnisShreyan/OppsAi/81178398107b1adfa70071f762d88b61301ba2d5/scripts/get-oppsai.sh) checks the host, downloads the 35 MiB package from GitHub Releases and verifies its pinned SHA-256 and signatures. To check the download without installing, append ` --verify-only` to the command.
 2. Enter your sudo password if asked. Choose a dashboard username and enter a unique password of at least 12 bytes twice. Password input stays hidden. Setup enables the dashboard and agent at boot.
-3. On **your computer**, open a second terminal. Replace `USER@VPS` with your SSH login and server address and leave this session running.
+   If the password is too short or confirmation fails, setup retries. The published alpha asks for the username again on retry. New source builds retain the username.
+3. At the domain prompt, enter just the hostname, such as `panel.example.com`. Setup installs Nginx and Certbot, requests a public Let's Encrypt certificate and configures the dashboard at the root path. Follow Certbot's prompts. After the health check passes, open the HTTPS URL printed by setup. Sign in with your dashboard credentials. HTTP redirects to HTTPS.
+4. For SSH-only access, press Enter at the domain prompt. Use the [SSH tunnel instructions](#first-login-and-acceptance-checks). You can rerun the command when DNS is ready. Existing custom origins and an existing `/etc/nginx/conf.d/oppsai.conf` require manual review.
 
-```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8088:127.0.0.1:8088 USER@VPS
-```
-
-Open [http://127.0.0.1:8088](http://127.0.0.1:8088) and sign in with the new dashboard credentials. Keep port 8088 private. Continue with [health checks](#first-login-and-acceptance-checks) or see [troubleshooting](#troubleshooting). The manual installation below is an alternative for offline hosts or step-by-step verification.
+If certificate issuance fails, check DNS and ports 80/443. The dashboard retains loopback access. If proxy activation fails, check the reported backup and `sudo nginx -t`. See [troubleshooting](#troubleshooting). Before uninstalling an automatically proxied dashboard, move its `/etc/nginx/conf.d/oppsai.conf` outside the Nginx configuration directory, run `sudo nginx -t && sudo systemctl reload nginx` and review certificate renewal with `sudo certbot certificates`. Uninstallation leaves Nginx and Certbot installed.
 
 ## Dashboard features
 
@@ -164,7 +164,7 @@ sudo systemctl is-active oppsai.service oppsai-agent.service
 sudo -u oppsai oppsai doctor
 ```
 
-Expect both services enabled and active, and a healthy dashboard report. On your **workstation**, keep this tunnel open in a separate terminal.
+Expect both services enabled and active, and a healthy dashboard report. If you configured Nginx, use your HTTPS URL directly. For loopback installations only, on your **workstation**, keep this tunnel open in a separate terminal.
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8088:127.0.0.1:8088 admin@your-vps
@@ -174,7 +174,7 @@ Open [http://127.0.0.1:8088](http://127.0.0.1:8088), sign in and reload. On the 
 
 ### Production access and optional features
 
-Keep the SSH tunnel for private access. For HTTPS, point your dashboard DNS name to the server and configure a trusted reverse proxy with TLS, Host forwarding and WebSocket upgrades. For example, add this block to an existing Caddy configuration using your own domain.
+Skip manual proxy setup if the guided installer already configured Nginx. Keep the SSH tunnel for private access. For HTTPS, point your dashboard DNS name to the server and configure a trusted reverse proxy with TLS, Host forwarding and WebSocket upgrades. For example, add this block to an existing Caddy configuration using your own domain.
 
 ```caddyfile
 dashboard.example.com {

@@ -452,3 +452,9 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - `bash -n scripts/get-oppsai.sh` passed. `curl -fsSL` on the pinned 59702c9 URL piped to `cmp - scripts/get-oppsai.sh` matched.
 - Ran the README command with `--verify-only` using `docker run --rm oppsai-local-systemd:ubuntu24.04 bash -c` on ARM64. GitHub release download, SHA-256, bootstrap signature and platform verification passed. Running without the flag stopped as expected without systemd. No live service setup, credential prompts or AMD64 execution tested in this run.
+
+### 2026-12-20 — Nginx root URL and password retry
+
+- `go test -tags frontend ./cmd/oppsai`, `go test -tags frontend ./...`, `go vet -tags frontend ./...`, `bash -n scripts/get-oppsai.sh` and `git diff --check` passed. Tests cover short input, mismatch, valid input and EOF.
+- Disposable Ubuntu 24.04 ARM64 Docker container only: installed nginx and certbot, ran `nginx -t`, tested HTTP redirect and HTTPS / with curl and a local certificate, and exercised config preservation and health verification using a Python loopback server. Stubbed systemctl, apt and certificate issuance in the configuration test. No public ACME, reboot or live VPS install tested. Final host guard passed nginx -t.
+- Existing alpha archive unchanged. The guided command retries the published CLI on its two password errors, repeating username entry. New builds retry password only. No production release change.
