@@ -158,22 +158,13 @@ func setup(ctx context.Context, service *auth.Service, reset bool) error {
 			return err
 		}
 	}
-	password, err := readPassword(tty, "Password (at least 12 bytes): ")
+	password, err := promptPassword(tty, func(prompt string) ([]byte, error) {
+		return readPassword(tty, prompt)
+	})
 	if err != nil {
 		return err
 	}
 	defer clear(password)
-	if err := auth.ValidatePassword(string(password)); err != nil {
-		return err
-	}
-	confirm, err := readPassword(tty, "Confirm password: ")
-	if err != nil {
-		return err
-	}
-	defer clear(confirm)
-	if string(password) != string(confirm) {
-		return errors.New("passwords do not match")
-	}
 	if reset {
 		if err := service.Reset(ctx, string(password)); err != nil {
 			return err
@@ -191,6 +182,33 @@ func setup(ctx context.Context, service *auth.Service, reset bool) error {
 		fmt.Println("OppsAi is already initialized.")
 	}
 	return nil
+}
+
+func promptPassword(out io.Writer, read func(string) ([]byte, error)) ([]byte, error) {
+	for {
+		password, err := read("Password (at least 12 bytes): ")
+		if err != nil {
+			clear(password)
+			return nil, err
+		}
+		if err := auth.ValidatePassword(string(password)); err != nil {
+			clear(password)
+			fmt.Fprintln(out, err, "— try again.")
+			continue
+		}
+		confirm, err := read("Confirm password: ")
+		match := string(password) == string(confirm)
+		clear(confirm)
+		if err != nil {
+			clear(password)
+			return nil, err
+		}
+		if match {
+			return password, nil
+		}
+		clear(password)
+		fmt.Fprintln(out, "Passwords do not match. Try again.")
+	}
 }
 
 func readPassword(tty *os.File, prompt string) ([]byte, error) {

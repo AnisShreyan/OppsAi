@@ -2,6 +2,104 @@
 # Keep all work inside main so a truncated download cannot start setup.
 set -euo pipefail
 
+valid_domain() {
+  local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  [[ ${#1} -le 253 && $1 =~ ^($label\.)+[a-z]{2,63}$ ]]
+}
+
+nginx_site() {
+  cat <<SITE
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $1;
+    return 301 https://$1\$request_uri;
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name $1;
+    if (\$host != $1) { return 421; }
+    ssl_certificate /etc/letsencrypt/live/$1/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/$1/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    location / {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+        proxy_set_header Host $1;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+    }
+}
+SITE
+}
+
+configure_nginx() {
+  set -euo pipefail
+  cd /
+  local domain=$1 config=/etc/oppsai/config.json site=/etc/nginx/conf.d/oppsai.conf
+  valid_domain "$domain" || exit 1
+  [[ -f $config && ! -L $config && ! -e $site && ! -L $site ]] ||
+    { echo "Missing dashboard config or existing $site. No changes made." >&2; exit 1; }
+  apt-get update
+  apt-get install -y nginx python3-certbot-nginx
+  umask 077
+  backup=$(mktemp -d /etc/oppsai/.proxy.XXXXXXXX)
+  trap 'rm -rf -- "$backup"' EXIT
+  cp -p "$config" "$backup/original"
+  cp -p "$config" "$backup/new"
+  python3 - "$backup/new" "$domain" <<'PY'
+import json, sys
+path, domain = sys.argv[1:]
+with open(path) as f:
+    config = json.load(f)
+if config.get("listen") != "127.0.0.1:8088" or config.get("origin") != "http://127.0.0.1:8088":
+    sys.exit("Existing custom dashboard settings detected. Configure the proxy manually.")
+config["origin"] = "https://" + domain
+with open(path, "w") as f:
+    json.dump(config, f, indent=2)
+    f.write("\n")
+PY
+  nginx -T > "$backup/nginx"
+  if grep -Fiq -- "$domain" "$backup/nginx"; then
+    echo 'Domain already appears in Nginx configuration. Review it manually.' >&2
+    exit 1
+  fi
+  systemctl enable --now nginx
+  certbot certonly --nginx --cert-name "$domain" -d "$domain" --keep-until-expiring \
+    --deploy-hook 'systemctl reload nginx'
+  nginx_site "$domain" > "$backup/site"
+  # Activate only after obtaining the certificate. Restore loopback on failure.
+  rollback() {
+    trap - EXIT
+    echo "HTTPS setup failed. Restoring loopback. Backup: $backup/original" >&2
+    rm -f "$site"
+    cp -p "$backup/original" "$config"
+    systemctl restart oppsai
+    nginx -t && systemctl reload nginx
+  }
+  ln "$backup/site" "$site"
+  trap rollback EXIT
+  nginx -t
+  mv "$backup/new" "$config"
+  systemctl restart oppsai
+  systemctl reload nginx
+  for attempt in {1..10}; do
+    if curl --disable -fsS --noproxy '*' --max-time 5 \
+      --resolve "$domain:443:127.0.0.1" "https://$domain/healthz" | grep -q '"ok"'; then
+      break
+    fi
+    (( attempt < 10 )) || exit 1
+    sleep 1
+  done
+  trap - EXIT
+  rm -rf -- "$backup"
+  echo "Open https://$domain/ and sign in with your dashboard account."
+}
+
 main() {
   local archive=oppsai_0.1.0-alpha_linux_test.tar.gz
   local digest=ed0eea08ae037512513706169874e6404c6e9298d4fc50c596125b87d04ecf0e
@@ -49,7 +147,33 @@ main() {
   if [[ ${1:-} == --verify-only ]]; then echo 'Verification complete. Nothing installed.'; return; fi
   echo '[3/3] Installing dashboard and agent. Enter your sudo password if prompted.'
   echo 'Choose a dashboard username and a password of at least 12 bytes. Password input is hidden.'
-  "${elevate[@]}" env OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh
+  # The published alpha exits on password errors. Retry only those errors.
+  # Prompts and hidden input use /dev/tty, never this diagnostics file.
+  local domain code
+  if (( EUID != 0 )); then sudo -v; fi
+  while true; do
+    if "${elevate[@]}" env OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh 2>"$work/errors"; then
+      cat "$work/errors" >&2
+      break
+    else
+      code=$?
+      cat "$work/errors" >&2
+      grep -Fxq -e 'oppsai: password must be 12–1024 bytes' -e 'oppsai: passwords do not match' "$work/errors" || return "$code"
+      echo 'Please enter your username again and choose a valid password.'
+    fi
+  done
+  echo 'Nginx HTTPS setup requires a DNS name pointing to this VPS and public ports 80 and 443.'
+  echo 'This installs Nginx and Certbot and requests a public certificate from Let’s Encrypt.'
+  while true; do
+    read -rp 'Dashboard domain (example: panel.example.com, Enter for SSH only): ' domain
+    domain=${domain,,}
+    [[ -z $domain ]] && break
+    if valid_domain "$domain"; then
+      "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site configure_nginx); configure_nginx \"\$1\"" oppsai "$domain"
+      return
+    fi
+    echo 'Enter a DNS hostname without a scheme, port or path.'
+  done
   echo 'On your workstation, replace USER@VPS with your SSH login and leave this tunnel open:'
   echo 'ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8088:127.0.0.1:8088 USER@VPS'
   echo 'Open http://127.0.0.1:8088 and sign in with your dashboard account.'
