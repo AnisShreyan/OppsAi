@@ -275,6 +275,16 @@ sudo oppsai uninstall --yes
 
 ---
 
+## Clean reinstall an existing managed VPS
+
+The guided installer accepts `--clean-install`. It verifies the installation package before stopping the existing dashboard and agent and archiving the previous configuration, database, workspace, service files, Nginx sites and binaries under `/var/backups/oppsai-clean.*`. Dedicated service accounts, installed host packages and TLS certificates are retained. Existing workloads using the dedicated Podman socket are stopped.
+
+```sh
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --clean-install
+```
+
+This initializes a new dashboard administrator and default empty workspace. Keep the backup directory private. The installer uses the published alpha.2 package. Use the source update instructions above for newer development code, including public workload prefix routing. Custom external project directories and volumes remain separate.
+
 ## Troubleshooting
 
 - **Service or Codex error (`502` / `503`)** — Inspect live logs with `sudo journalctl -u oppsai -u oppsai-agent -n 100 --no-pager` and run `sudo -u oppsai oppsai doctor`. If behind Nginx, keep `proxy_read_timeout 3600s;` so multi-minute Codex turns and container builds do not time out.

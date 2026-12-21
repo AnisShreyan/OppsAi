@@ -534,3 +534,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - Guided fresh installation and standalone project-hosting mode derive a projects subdomain from the configured dashboard HTTPS origin and retain an existing public projects hostname. A DNS resolution check gives the exact hostname to configure before attempting certificate issuance.
 - `bash -n scripts/get-oppsai.sh`, `git diff --check` and extracted Python helper tests passed for apex domain, nested dashboard domain, existing project host, private HTTP and public IP origins. Live DNS and certificate issuance depend on the VPS DNS configuration.
+
+### Clean reinstall mode
+
+- Added a guided reset that verifies the signed package before archiving managed configuration, database, workspace, service and proxy configuration, and releases. Retains the managed marker and service accounts for safe reinitialization. Stops dedicated Podman workloads when the socket is available. Retains certificates and installed host packages.
+- `bash -n scripts/get-oppsai.sh` and `git diff --check` passed. Live reset has not been attempted on the user VPS because no authenticated SSH target is available.

@@ -334,6 +334,56 @@ install_codex() {
   exit 1
 }
 
+# Archive the existing managed installation before initializing a clean one.
+archive_installation() {
+  set -euo pipefail
+  cd /
+  local base=/usr/local/lib/oppsai backup item worker=oppsai-deploy worker_uid
+  [[ -f $base/.managed && ! -L $base && $(cat "$base/.managed") == oppsai-managed-v1 ]] ||
+    { echo 'Expected a managed OppsAi installation.' >&2; return 1; }
+  [[ ! -e $base/.update-pending ]] ||
+    { echo 'Resolve the pending database recovery before resetting.' >&2; return 1; }
+
+  umask 077
+  backup=$(mktemp -d /var/backups/oppsai-clean.XXXXXXXX)
+  echo "Archiving existing OppsAi installation in $backup."
+  systemctl stop oppsai.service oppsai-agent.service
+  if id "$worker" >/dev/null 2>&1 && [[ -S /run/oppsai-deploy-engine/podman.sock ]]; then
+    worker_uid=$(id -u "$worker")
+    [[ $(getent passwd "$worker" | cut -d: -f6) == /var/lib/oppsai-deploy && $worker_uid != 0 ]] ||
+      { echo 'Unexpected deployment account.' >&2; return 1; }
+    runuser -u "$worker" -- env "XDG_RUNTIME_DIR=/run/user/$worker_uid" \
+      podman --remote --url unix:///run/oppsai-deploy-engine/podman.sock stop --all
+    runuser -u "$worker" -- env "XDG_RUNTIME_DIR=/run/user/$worker_uid" \
+      "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$worker_uid/bus" \
+      systemctl --user disable --now oppsai-podman.service
+  fi
+
+  systemctl disable oppsai.service oppsai-agent.service
+  if [[ -f /etc/systemd/system/oppsai-deploy-ready.service ]]; then
+    systemctl stop oppsai-deploy-ready.service
+  fi
+  # Keep the management marker and dedicated service accounts so the installer
+  # recognizes the VPS and recreates its private default paths.
+  for item in /etc/oppsai /var/lib/oppsai /var/lib/oppsai-shell /srv/oppsai \
+      "$base/releases" "$base/current" /usr/local/bin/oppsai \
+      /etc/systemd/system/oppsai.service /etc/systemd/system/oppsai-agent.service \
+      /etc/systemd/system/oppsai.service.d /etc/systemd/system/oppsai-agent.service.d \
+      /etc/systemd/system/oppsai-deploy-ready.service \
+      /etc/nginx/conf.d/oppsai.conf /etc/nginx/conf.d/oppsai-projects.conf; do
+    if [[ -e $item || -L $item ]]; then
+      install -d -m 0700 "$backup$(dirname "$item")"
+      mv -- "$item" "$backup$item"
+    fi
+  done
+  systemctl daemon-reload
+  if command -v nginx >/dev/null && systemctl is-active --quiet nginx; then
+    nginx -t
+    systemctl reload nginx
+  fi
+  echo "Previous settings, database, project files, Nginx sites and binaries are archived in $backup."
+}
+
 main() {
   local archive=oppsai_0.1.0-alpha.2_linux_test.tar.gz
   local digest=fec8cd4f96d2ad80bc385cbd1beb641f919382f8a2d8fd0387ca3be03540dc6e
@@ -344,8 +394,8 @@ main() {
   unset TAR_OPTIONS
   umask 077
   case "${1:-}" in
-    ''|--verify-only|--codex-only|--update|--project-hosting) ;;
-    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting [HOSTNAME]]' >&2; exit 2 ;;
+    ''|--verify-only|--codex-only|--update|--project-hosting|--clean-install) ;;
+    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting [HOSTNAME]|--clean-install]' >&2; exit 2 ;;
   esac
   echo 'OppsAi v0.1.0-alpha.2 | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
@@ -394,6 +444,9 @@ main() {
   openssl dgst -sha256 -verify test.pub -signature install.sh.sig install.sh
   OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.2 "linux_$arch"
   if [[ ${1:-} == --verify-only ]]; then echo 'Verification complete. Nothing installed.'; return; fi
+  if [[ ${1:-} == --clean-install ]]; then
+    "${elevate[@]}" bash -c "$(declare -f archive_installation); archive_installation"
+  fi
   echo '[3/3] Installing dashboard and agent. Enter your sudo password if prompted.'
   echo 'Choose a dashboard username and a password of at least 12 bytes. Password input is hidden.'
   local domain
