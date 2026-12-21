@@ -490,6 +490,7 @@
 				<ProjectCodex
 					{project}
 					initialPrompt={repairPrompt}
+					onrepairstarted={() => (repairPrompt = '')}
 					{ai}
 					{onassist}
 					onapplied={(runtime, appliedUrl, appliedDeployError, queued) => {

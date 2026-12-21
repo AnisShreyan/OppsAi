@@ -209,7 +209,7 @@
 										else onassist('Diagnose and suggest a repair for ' + service.kind + ' ' + service.name +
 											'. Current status: ' + service.status + '. Use read-only evidence and explain how to verify recovery. ' +
 											'Ask for redacted logs if needed. Do not execute recovery actions.');
-									}}><Sparkles size={16} />Fix with AI</Button>
+									}}><Sparkles size={16} />{target && aiConnected ? 'Fix with AI' : 'Diagnose with AI'}</Button>
 								{/if}
 								<Button variant="ghost" aria-label={'Inspect ' + service.name} onclick={() => select(service, 'details')}>
 									<Ellipsis size={16} />

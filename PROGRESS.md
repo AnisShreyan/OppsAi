@@ -569,3 +569,15 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. Browser tests use mocked provider and service responses.
 - The alpha.5 workflow gates publication on the browser and Go checks and disposable Linux AMD64/ARM64 upgrades, including preservation of SQLite, configuration, and the project workspace through alpha.4 to alpha.5. This workflow has not run yet.
 - GitHub HTTPS push has no credentials available and GitHub SSH rejected the agent's key.
+
+### Start AI project repair from the failure action
+
+- Fix with AI now starts one project repair proposal when Codex is connected. Applying files and any associated deployment remain in the existing review flow.
+- Services eligible for managed recovery still open the typed diagnosis and approval flow. Other service rows label their chat action Diagnose with AI.
+- Updated the browser regression case to expect a build request and no apply request. `git diff --check` passed. The browser case was not run for this change.
+
+### Alpha.6 release candidate
+
+- `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. The repair regression confirms one proposal request and no apply request.
+- The alpha.6 updater keeps the existing Nginx configuration and uses the in-place update path. The release workflow tests persistence through alpha.5 to alpha.6 on disposable AMD64 and ARM64 Linux runners before publishing. Those upgrade jobs have not run.
+- GitHub HTTPS authentication is unavailable and SSH rejected the active key.

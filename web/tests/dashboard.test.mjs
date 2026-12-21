@@ -580,7 +580,8 @@ test('limits managed AI recovery to a matching unit, handles observe-only and ex
 	await button(page,'Cancel').click();
 	await page.getByLabel('Search processes').fill('7777');
 	assert.equal(await page.getByRole('row').count(),2);
-	assert.equal(await button(page,'Fix with AI').count(),1);
+	assert.equal(await button(page,'Fix with AI').count(),0);
+	assert.equal(await button(page,'Diagnose with AI').count(),1);
 	const posts = requests.filter(req => req.key.startsWith('POST '));
 	assert.equal(posts.length,2);
 	for (const req of posts) {
@@ -783,7 +784,7 @@ test('queued Podman deployment publishes a main-domain link without reopening th
 	assert.equal(await page.getByRole('link', { name: 'Open live site' }).getAttribute('href'), liveURL);
 });
 
-test('Fix with AI opens a project repair draft without applying changes', async (t) => {
+test('Fix with AI generates a project repair proposal without applying changes', async (t) => {
 	const project = { id: 'crashed', name: 'Crashed API', path: 'crashed', runtime: 'node', createdAt: stamp };
 	const { page, requests } = await dashboard(t, {
 		'GET /api/projects': () => json([project]),
@@ -791,22 +792,28 @@ test('Fix with AI opens a project repair draft without applying changes', async 
 		'GET /api/projects/crashed/deployment': () => json({ active: 'release', running: false, verified: false }),
 		'GET /api/projects/capabilities': () => json({ ai: true, workloads: true }),
 		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' }),
-		'GET /api/ai/models': () => json([])
+		'GET /api/ai/models': () => json([]),
+		'POST /api/projects/crashed/build': () => json({
+			buildId: 'repair', summary: 'Restore the startup command', context: [],
+			files: [{ path: 'package.json', action: 'upsert', status: 'update', content: '{}' }]
+		})
 	});
 	await page.goto(origin + '/#projects');
 	await button(page, project.name).click();
 	await button(page, 'Fix with AI').click();
 	assert.match(await page.getByRole('textbox', { name: 'What should Codex build or modify?' }).inputValue(), /active deployment is stopped/);
-	assert.equal(requests.some(({ key }) => key.startsWith('POST ')), false);
+	await visible(page.getByText('Restore the startup command', { exact: true }));
+	assert.deepEqual(requests.filter(({ key }) => key.startsWith('POST ')).map(({ key }) => key),
+		['POST /api/projects/crashed/build']);
 });
 
-test('Fix with AI drafts advisory help for a crashed service without an incident', async (t) => {
+test('Diagnose with AI drafts advisory help for a crashed service without an incident', async (t) => {
 	const { page, requests } = await dashboard(t, {
 		'GET /api/services': () => json([{ name: 'crashed.service', status: 'failed', kind: 'systemd', manageable: false }]),
 		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' })
 	});
 	await page.goto(origin + '/#processes');
-	await button(page, 'Fix with AI').click();
+	await button(page, 'Diagnose with AI').click();
 	assert.match(await page.getByRole('textbox', { name: 'Message to assistant' }).inputValue(), /crashed\.service.*failed/);
 	assert.equal(requests.some(({ key }) => key.startsWith('POST ')), false);
 });

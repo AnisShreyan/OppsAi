@@ -22,12 +22,14 @@
 	let {
 		project,
 		initialPrompt = '',
+		onrepairstarted,
 		ai,
 		onassist,
 		onapplied
 	}: {
 		project: Project;
 		initialPrompt?: string;
+		onrepairstarted?: () => void;
 		ai?: AIStatus;
 		onassist: (prompt: string) => void;
 		onapplied: (runtime: string, liveUrl?: string, deployError?: string, deploymentQueued?: boolean) => void;
@@ -130,6 +132,14 @@
 		const match = models.find((item) => item.model === value || item.id === value);
 		selectedEffort = match?.defaultReasoningEffort ?? '';
 	}
+
+	$effect(() => {
+		if (!initialPrompt || !ai?.connected || loadingModels) return;
+		untrack(() => {
+			onrepairstarted?.();
+			void runBuild();
+		});
+	});
 
 	async function runBuild() {
 		if (building || applying || !ai?.connected || !prompt.trim() || overrideTooLong) return;
