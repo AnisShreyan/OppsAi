@@ -27,12 +27,14 @@
 
 	let {
 		brief = $bindable(),
+		initialRepair,
 		onassist,
 		ondirty,
 		onleave,
 		ai
 	}: {
 		brief?: string;
+		initialRepair?: { path: string; evidence: string };
 		onassist: (prompt: string) => void;
 		ondirty: (dirty: boolean) => void;
 		onleave: () => boolean;
@@ -160,7 +162,17 @@
 	}
 
 	onMount(() => {
-		void load();
+		const repair = initialRepair;
+		void load().then(async () => {
+			if (!repair || error) return;
+			const target = projects.find((entry) => entry.path === repair.path);
+			if (!target) {
+				error = 'Register the process workspace as a project before applying AI file repairs.';
+				return;
+			}
+			await open(target);
+			if (project?.id === target.id) fixProject(repair.evidence);
+		});
 		void readInventory();
 		void scan();
 	});

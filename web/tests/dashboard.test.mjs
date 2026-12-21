@@ -260,6 +260,7 @@ test('limits service controls to manageable units and requires a fresh verified 
 	await page.getByRole('link', { name: 'All processes' }).click();
 	await button(page,'Inspect demo.service').click();
 	await visible(page.locator('pre.logs').filter({ hasText: 'Observed failed unit' }));
+	await page.getByRole('link', { name: 'All processes' }).click();
 	await page.getByRole('link', { name: 'Incidents' }).click();
 	await button(page, 'Review restart').click();
 	await visible(page.getByText('Brief downtime', { exact: false }));
@@ -882,4 +883,30 @@ test('process detail filters journal evidence and verifies an approved repair in
 	await visible(page.getByText('Restart verified for', { exact: false }));
 	assert.equal(active, true);
 	assert.equal(await page.getByRole('dialog').count(), 0);
+});
+
+test('service detail opens linked project repair with filtered log evidence', async (t) => {
+	const project = { id: 'repair-app', name: 'Repair app', path: 'repair-app', runtime: 'node', createdAt: stamp };
+	const service = { name: 'demo.service', kind: 'systemd', status: 'failed', manageable: true, projectPath: 'repair-app' };
+	const { page, requests } = await dashboard(t, {
+		'GET /api/services': () => json([service]),
+		'GET /api/services/demo.service/logs': () => json({ logs: 'ordinary entry\nERROR invalid config' }),
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/repair-app': () => json(project),
+		'GET /api/projects/capabilities': () => json({ ai: true, workloads: true }),
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' })
+	});
+	await page.goto(origin + '/#processes');
+	await button(page, 'Inspect demo.service').click();
+	await visible(heading(page, 'demo.service'));
+	for (const name of ['Fix with AI', 'Incidents', 'Monitoring']) {
+		assert.equal(await page.getByRole('link', { name, exact: true }).count(), 0);
+	}
+	await page.getByLabel('Search service logs').fill('error');
+	await visible(page.getByText('ERROR invalid config', { exact: true }));
+	await button(page, 'Repair project with AI').click();
+	const prompt = await page.getByRole('textbox', { name: 'What should Codex build or modify?' }).inputValue();
+	assert.match(prompt, /demo\.service.*ERROR invalid config/);
+	assert.doesNotMatch(prompt, /ordinary entry/);
+	assert.equal(requests.some(({ key }) => key.startsWith('POST ')), false);
 });

@@ -632,3 +632,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (25 passed after correcting navigation and log selectors), `go test -tags frontend ./...` and `go vet -tags frontend ./...` passed. Browser coverage includes a direct page reload, filtered logs, model and effort selection, and inline restart approval and verification using mocked responses. The Go diagnosis fixture confirmed journal filtering and credential redaction before provider submission.
 - `bash -n scripts/update-alpha-ten.sh`, Python AST parsing and `git diff --check` passed. The release workflow checks the upgrade from alpha.9 and real service and deployment recovery on both architectures.
+
+### Alpha.11 release candidate
+
+- Frontend check and build, all 26 browser tests, Go tests and vet passed. The new browser case checks hidden process tabs and filtered journal evidence in the linked project repair prompt. The dashboard tests use mocked API responses.
+- Bash syntax, Python AST parsing and git diff checks passed. The workflow gates publication on in-place AMD64 and ARM64 upgrades from alpha.10, backup integrity and recovery checks. GitHub HTTPS credentials and an accepted SSH key were unavailable, so the workflow has not run.

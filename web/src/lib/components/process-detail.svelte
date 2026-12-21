@@ -6,10 +6,11 @@
 	import Button from './ui/button.svelte';
 	import Recovery from './incident-recovery.svelte';
 
-	let { item, incidents, aiConnected, refresh }: {
+	let { item, incidents, aiConnected, onProjectRepair, refresh }: {
 		item: InventoryItem;
 		incidents: Incident[];
 		aiConnected: boolean;
+		onProjectRepair?: (path: string, evidence: string) => void;
 		refresh: () => Promise<void>;
 	} = $props();
 
@@ -119,6 +120,17 @@
 		</section>
 	</div>
 	<div class="stack">
+		{#if aiConnected && item.projectPath && onProjectRepair}
+			<section class="card form">
+				<h3>Repair project files</h3>
+				<p>Use this process’s status and the selected log excerpt to propose a code or configuration change. Review the changes before applying them.</p>
+				<Button variant="primary" disabled={loadingLogs || pending || reviewing} onclick={() => {
+					if (item.projectPath) onProjectRepair?.(item.projectPath, JSON.stringify({
+						process: item.name, status: item.status, journal: excerpt.slice(-800)
+					}));
+				}}><Sparkles size={16} />Repair project with AI</Button>
+			</section>
+		{/if}
 		{#if aiConnected}
 			<Recovery inline diagnose
 				incident={recoveryTarget(item, incidents) ?? { id: '', service: item.name }}

@@ -13,12 +13,14 @@
 		compact = false,
 		issuesOnly = false,
 		workbench = false,
+		onProjectRepair,
 		aiConnected
 	}: {
 		processKey?: string;
 		compact?: boolean;
 		issuesOnly?: boolean;
 		workbench?: boolean;
+		onProjectRepair?: (path: string, evidence: string) => void;
 		aiConnected: boolean;
 	} = $props();
 	let services = $state<InventoryItem[]>([]);
@@ -88,7 +90,7 @@
 	<a class="link" href="#processes">← All processes</a>
 	<State {loading} {error} empty={!loading && !currentItem ? 'This process is no longer listed.' : undefined} retry={load} />
 	{#if currentItem}
-		<ProcessDetail item={currentItem} {incidents} {aiConnected} refresh={load} />
+		<ProcessDetail item={currentItem} {incidents} {aiConnected} {onProjectRepair} refresh={load} />
 	{/if}
 {:else}
 {#if workbench}

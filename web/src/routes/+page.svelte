@@ -48,6 +48,12 @@
 	let host = $state('');
 	let brief = $state<string>();
 	let processKey = $state('');
+	let projectRepair = $state<{ path: string; evidence: string }>();
+
+	function openProjectRepair(path: string, evidence: string) {
+		projectRepair = { path, evidence };
+		window.location.hash = 'projects';
+	}
 	let page = $state<View>('overview');
 	let session = $state<Session>();
 	let username = $state('');
@@ -124,7 +130,10 @@
 		page = next;
 		if (assistant) closeAssistant();
 		window.scrollTo(0, 0);
-		if (page !== 'projects') brief = undefined;
+		if (page !== 'projects') {
+			brief = undefined;
+			projectRepair = undefined;
+		}
 		processKey = detail ? hash.slice('processes/'.length) : '';
 		accountMenu = false;
 	}
@@ -470,7 +479,7 @@
 					</Button>{/if}
 			</div>
 		{/if}
-		{#if group === 'processes'}
+		{#if group === 'processes' && !processKey}
 			<div class="tab-strip">
 				{#each [{ id: 'processes', label: 'Processes' }, { id: 'process-repair', label: 'Fix with AI' }, { id: 'incidents', label: 'Incidents' }, { id: 'monitoring', label: 'Monitoring' }] as section}
 					<a href={'#' + section.id} aria-current={page === section.id ? 'page' : undefined}>
@@ -503,6 +512,7 @@
 		</div>
 		{#if page === 'projects'}<Projects
 				bind:brief
+				initialRepair={projectRepair}
 				ai={status}
 				onassist={assist}
 				ondirty={(dirty) => (editorDirty = dirty)}
@@ -510,7 +520,7 @@
 			/>
 		{:else if page === 'terminal'}<Terminal />
 		{:else if page === 'files'}<Files onassist={assist} ondirty={(dirty) => (editorDirty = dirty)} />
-		{:else if page === 'processes'}{#key processKey}<Services {processKey} aiConnected={!!status?.connected} />{/key}
+		{:else if page === 'processes'}{#key processKey}<Services {processKey} onProjectRepair={openProjectRepair} aiConnected={!!status?.connected} />{/key}
 		{:else if page === 'process-repair'}<Services workbench issuesOnly aiConnected={!!status?.connected} />
 		{:else if page === 'monitoring'}<Overview monitoring />
 		{:else if page === 'activity'}<ActivityLog />
