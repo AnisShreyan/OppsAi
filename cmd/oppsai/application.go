@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -95,6 +96,9 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	projectHandler.AIConnected = provider.Connected
 	recoveryHandler.SetDiagnosisWithModel(provider.StructuredWithModel)
 	recoveryHandler.SetLogReader(client.Logs)
+	if err := recoveryHandler.LoadCatalog("/etc/oppsai/repair-catalog.json"); err != nil {
+		slog.Error("Repair catalog unavailable", "error", err)
+	}
 	assistant := ai.Handler{Provider: provider, Audit: auditStore}
 	ctx, stop := context.WithCancel(context.Background())
 	var background sync.WaitGroup

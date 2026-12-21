@@ -117,3 +117,22 @@ The response field `searchMode` reports the retrieval strategy.
 - `keyword-fallback` indicates an embedding service failure. Keyword results remain available and subsequent requests retry embedding.
 
 Hybrid scores combine 55% saturated lexical relevance and 45% positive cosine similarity. Scores are ranking values, not probabilities.
+
+### Managed service repair catalog
+
+The dashboard loads an optional root-owned JSON array from `/etc/oppsai/repair-catalog.json` at startup. The file must be readable by the dashboard and writable only by root. Restart the dashboard after editing it.
+
+```json
+[
+  {
+    "unit": "example.service",
+    "match": "cache index is invalid",
+    "command": ["/usr/local/libexec/example-rebuild-cache", "--local"],
+    "check": ["/usr/local/libexec/example-check-cache", "--local"]
+  }
+]
+```
+
+The first entry for the managed service whose literal marker appears in the retrieved journal excerpt is offered during AI diagnosis. Both commands run as the dashboard service account with fixed arguments. Use administrator-controlled executables that can operate with that account's existing permissions. Keep commands and arguments free of secrets because the dashboard displays them.
+
+The verification command must return exit code 1 when it detects the original fault, 0 when the fault is absent, and any other exit code when the check itself cannot complete. After approval, OppsAi requires exit code 1 before running the repair. It then requires exit code 0 and a stable active service before reporting success. The approval binds to the catalog entry and expires in the same way as a restart approval.

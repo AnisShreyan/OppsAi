@@ -910,3 +910,31 @@ test('service detail opens linked project repair with filtered log evidence', as
 	assert.doesNotMatch(prompt, /ordinary entry/);
 	assert.equal(requests.some(({ key }) => key.startsWith('POST ')), false);
 });
+
+test('catalog repair displays both commands and waits for approval', async (t) => {
+	const unit = { name: 'demo.service', kind: 'systemd', status: 'failed', manageable: true };
+	const incident = { id: 'catalog', service: unit.name, status: 'active' };
+	const { page, requests } = await dashboard(t, {
+		'GET /api/services': () => json([unit]),
+		'GET /api/incidents': () => json([incident]),
+		'GET /api/services/demo.service/logs': () => json({ logs: 'invalid cache' }),
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' }),
+		'GET /api/ai/models': () => json([]),
+		'POST /api/incidents/catalog/recovery': () => json({
+			id: 'plan', incidentId: 'catalog', service: unit.name, observedStatus: 'failed',
+			action: 'repair', diagnosis: 'Invalid cache', expiresAt: new Date(Date.now() + 60000).toISOString(),
+			repair: { command: ['/usr/local/bin/rebuild-cache', '--local'], check: ['/usr/local/bin/check-cache', '--local'] }
+		}),
+		'POST /api/incidents/catalog/recovery/plan/approve': () => json({
+			status: 'verified', service: unit.name, observedStatus: 'active', verifiedAt: stamp
+		})
+	});
+	await page.goto(origin + '/#processes');
+	await button(page, 'Inspect demo.service').click();
+	await button(page, 'Generate recovery plan').click();
+	await visible(page.getByText('["/usr/local/bin/rebuild-cache","--local"]', { exact: true }));
+	await visible(page.getByText('["/usr/local/bin/check-cache","--local"]', { exact: true }));
+	assert.equal(requests.some(({ key }) => key.endsWith('/approve')), false);
+	await button(page, 'Approve repair').click();
+	await visible(page.getByText('Original fault check passed for', { exact: false }));
+});

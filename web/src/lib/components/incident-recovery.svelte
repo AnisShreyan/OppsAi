@@ -11,7 +11,8 @@
 		id: string;
 		incidentId: string;
 		service: string;
-		action: 'restart';
+		action: 'restart' | 'repair';
+		repair?: { command: string[]; check: string[] };
 		observedStatus: 'failed';
 		evidence: string | string[];
 		risk: string;
@@ -21,6 +22,7 @@
 	type Failure = { message: string; status?: string; observed?: string };
 	let plan = $state<Plan>();
 	let verified = $state<Verified>();
+	let verifiedRepair = $state(false);
 	let diagnosis = $state('');
 	let journal = $state('');
 	let journalStatus = $state('');
@@ -111,7 +113,7 @@
 				if (!prepared.id || prepared.service !== incident.service) throw new Error('Service verification failed.');
 				preparedId = prepared.id;
 			}
-			const received = await api<Omit<Plan, 'action'> & { action: 'restart' | 'observe'; diagnosis?: string; logEvidence?: string; logStatus?: string }>(
+			const received = await api<Omit<Plan, 'action'> & { action: Plan['action'] | 'observe'; diagnosis?: string; logEvidence?: string; logStatus?: string }>(
 				endpoint(), 'POST', withDiagnosis ? { diagnose: true, ...(logQuery ? { logQuery } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}
 			);
 			journal = received.logEvidence ?? '';
@@ -123,11 +125,11 @@
 				return;
 			}
 			if (!received.id || received.incidentId !== (preparedId || incident.id) || received.service !== incident.service ||
-				received.action !== 'restart' || received.observedStatus !== 'failed' ||
+				(received.action !== 'restart' && (received.action !== 'repair' || !received.repair?.command?.length || !received.repair?.check?.length)) || received.observedStatus !== 'failed' ||
 				!Number.isFinite(Date.parse(received.expiresAt))) {
 				throw new Error('The server returned an invalid restart plan.');
 			}
-			plan = { ...received, action: 'restart' };
+			plan = { ...received, action: received.action as Plan['action'] };
 			diagnosis = received.diagnosis ?? '';
 			expired = Date.parse(received.expiresAt) <= Date.now();
 		} catch (cause) {
@@ -148,6 +150,7 @@
 				!Number.isFinite(Date.parse(result.verifiedAt))) {
 				throw new Error('The server did not verify recovery.');
 			}
+			verifiedRepair = reviewed.action === 'repair';
 			verified = result;
 			onverified();
 		} catch (cause) {
@@ -190,16 +193,23 @@
 	{:else if loading}
 		<p role="status" class="muted">{diagnosing ? 'Inspecting the unit and asking Codex for a diagnosis…' : 'Checking whether the service can be restarted…'}</p>
 	{:else if verified}
-		<p class="inline-notice" role="status">Restart verified for <strong>{verified.service}</strong>.</p>
+		<p class="inline-notice" role="status">{verifiedRepair ? 'Original fault check passed for' : 'Restart verified for'} <strong>{verified.service}</strong>.</p>
 		<dl class="detail-list">
-			<div><dt>Verified status</dt><dd>{verified.observedStatus}</dd></div>
+			<div><dt>Observed service state</dt><dd>{verified.observedStatus}</dd></div>
 			<div><dt>Verified at</dt><dd>{formatDate(verified.verifiedAt)}</dd></div>
 		</dl>
 		<div class="actions"><Button class="push" onclick={onclose}>Done</Button></div>
 	{:else if plan}
 		<dl class="detail-list">
 			<div><dt>Service</dt><dd class="mono">{plan.service}</dd></div>
-			<div><dt>Operation</dt><dd>Restart</dd></div>
+			<div><dt>Operation</dt><dd>{plan.repair ? 'Catalog repair' : 'Restart'}</dd></div>
+			{#if plan.repair}
+				<div><dt>Repair command (executable and arguments)</dt><dd><pre>{JSON.stringify(plan.repair.command)}</pre></dd></div>
+				<div><dt>Verification command (executable and arguments)</dt><dd><pre>{JSON.stringify(plan.repair.check)}</pre></dd></div>
+				<div><dt>Execution identity</dt><dd>OppsAi dashboard service account</dd></div>
+			{:else}
+				<div><dt>Command awaiting approval</dt><dd><code>/usr/bin/systemctl restart --no-ask-password -- {plan.service}</code></dd></div>
+			{/if}
 			<div><dt>Observed status</dt><dd>{plan.observedStatus}</dd></div>
 			<div><dt>Plan expires</dt><dd>{formatDate(plan.expiresAt)}</dd></div>
 		</dl>
@@ -209,15 +219,15 @@
 		{/if}
 		{#if diagnosis}<p class="support-note"><strong>AI diagnosis</strong> {diagnosis}</p>{/if}
 		{#if plan.risk}<p class="support-note"><strong>Risk</strong> {plan.risk.slice(0, 800)}</p>{/if}
-		{#if expired}<p class="inline-error" role="alert">This restart plan has expired.</p>{/if}
-		{#if approving}<p class="muted" role="status">Restarting and verifying the service…</p>{/if}
+		{#if expired}<p class="inline-error" role="alert">{plan.repair ? 'This repair plan has expired.' : 'This restart plan has expired.'}</p>{/if}
+		{#if approving}<p class="muted" role="status">{plan.repair ? 'Running the approved repair and checking the original fault…' : 'Restarting and verifying the service…'}</p>{/if}
 		<div class="actions">
 			<Button class="push" onclick={onclose} disabled={approving}>Cancel</Button>
 			{#if expired && !approving}
-				<Button onclick={() => review()}>Review a new plan</Button>
+				<Button onclick={() => review(plan?.action === 'repair')}>Review a new plan</Button>
 			{:else}
 				{#if aiConnected && !diagnosis}<Button onclick={chooseModel} disabled={approving}>Diagnose with AI</Button>{/if}
-				<Button variant="danger" onclick={approve} disabled={approving}>Approve restart</Button>
+				<Button variant="danger" onclick={approve} disabled={approving}>{plan.repair ? 'Approve repair' : 'Approve restart'}</Button>
 			{/if}
 		</div>
 	{:else if diagnosis}

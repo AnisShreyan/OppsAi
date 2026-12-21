@@ -637,3 +637,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - Frontend check and build, all 26 browser tests, Go tests and vet passed. The new browser case checks hidden process tabs and filtered journal evidence in the linked project repair prompt. The dashboard tests use mocked API responses.
 - Bash syntax, Python AST parsing and git diff checks passed. The workflow gates publication on in-place AMD64 and ARM64 upgrades from alpha.10, backup integrity and recovery checks. GitHub HTTPS credentials and an accepted SSH key were unavailable, so the workflow has not run.
+
+### Alpha.12 release candidate
+
+- Frontend check and build, the 26-test browser suite, the focused catalog browser test, Go tests and vet passed. Catalog HTTP tests run fixture executables and cover approval, session binding, replay prevention, and both cleared and persistent faults. The browser test uses mocked API responses.
+- Updater Bash syntax, upgrade fixture Python syntax and `git diff --check` passed. The release workflow checks upgrades from alpha.11 on AMD64 and ARM64 before publication. The GitHub push is blocked by missing HTTPS credentials.

@@ -27,6 +27,7 @@ var (
 
 type Handler struct {
 	manager      platform.RecoveryManager
+	catalog      []CatalogRepair
 	readLogs     func(context.Context, string) (string, error)
 	diagnose     func(context.Context, string, map[string]any, string, string) (string, error)
 	openIncident func(context.Context, string) (string, error)
@@ -86,17 +87,18 @@ func (h *Handler) prepareIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 type planResponse struct {
-	ID             string     `json:"id,omitempty"`
-	IncidentID     string     `json:"incidentId"`
-	Service        string     `json:"service"`
-	Action         string     `json:"action"`
-	ObservedStatus string     `json:"observedStatus"`
-	Evidence       string     `json:"evidence"`
-	Risk           string     `json:"risk"`
-	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
-	Diagnosis      string     `json:"diagnosis,omitempty"`
-	LogEvidence    string     `json:"logEvidence,omitempty"`
-	LogStatus      string     `json:"logStatus,omitempty"`
+	ID             string         `json:"id,omitempty"`
+	IncidentID     string         `json:"incidentId"`
+	Service        string         `json:"service"`
+	Action         string         `json:"action"`
+	ObservedStatus string         `json:"observedStatus"`
+	Evidence       string         `json:"evidence"`
+	Risk           string         `json:"risk"`
+	ExpiresAt      *time.Time     `json:"expiresAt,omitempty"`
+	Diagnosis      string         `json:"diagnosis,omitempty"`
+	LogEvidence    string         `json:"logEvidence,omitempty"`
+	Repair         *CatalogRepair `json:"repair,omitempty"`
+	LogStatus      string         `json:"logStatus,omitempty"`
 }
 
 type result struct {
@@ -141,6 +143,7 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 		Evidence:       "The management agent reported the allowlisted systemd unit as failed.",
 		Risk:           "Restarting can interrupt requests or in-flight work. Verification checks for a stable running process.",
 	}
+	repair := 0
 	if input.Diagnose {
 		if h.diagnose == nil {
 			api.Error(w, http.StatusServiceUnavailable, "AI diagnosis is unavailable")
@@ -157,6 +160,13 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 		}
 		response.Diagnosis = suggestion.Diagnosis
 		response.Action = suggestion.Action
+		repair = h.matchRepair(state.Name, logs)
+		if repair > 0 {
+			entry := h.catalog[repair-1]
+			response.Repair = &entry
+			response.Action = "repair"
+			response.Risk = "Runs the configured repair as the OppsAi dashboard account after confirming the original fault."
+		}
 		if response.Action == "observe" {
 			response.Risk = ""
 			api.JSON(w, http.StatusOK, response)
@@ -178,7 +188,7 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	issued, err := h.approvals.Issue(session, incidentID, state.Name, time.Now())
+	issued, err := h.approvals.IssueRepair(session, incidentID, state.Name, time.Now(), repair)
 	if err != nil {
 		h.failure(w, err)
 		return
@@ -235,21 +245,31 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := plan.ID + " " + plan.Unit
-	if err := h.audit(r, "recovery.restart", target, "approved"); err != nil {
+	event := "recovery.restart"
+	if plan.Repair > 0 {
+		event = "recovery.catalog"
+	}
+	if err := h.audit(r, event, target, "approved"); err != nil {
 		api.Error(w, http.StatusServiceUnavailable, "approval audit could not be recorded")
 		return
 	}
 	if r.Context().Err() != nil || !plan.ExpiresAt.After(time.Now()) {
-		h.finish(w, r, target, http.StatusConflict, result{
-			Status: "approval_cancelled", Error: "The approval expired or the request closed before restart.",
+		h.finish(w, r, event, target, http.StatusConflict, result{
+			Status: "approval_cancelled", Error: "The approval expired or the request closed before recovery.",
 			Service: plan.Unit,
 		})
 		return
 	}
 
 	dispatched = true
-	code, outcome := h.execute(r.Context(), plan.Unit)
-	h.finish(w, r, target, code, outcome)
+	var code int
+	var outcome result
+	if plan.Repair > 0 {
+		code, outcome = h.executeCatalog(r.Context(), plan.Unit, h.catalog[plan.Repair-1])
+	} else {
+		code, outcome = h.execute(r.Context(), plan.Unit)
+	}
+	h.finish(w, r, event, target, code, outcome)
 }
 
 func (h *Handler) execute(ctx context.Context, unit string) (int, result) {
@@ -369,8 +389,8 @@ func running(service platform.Service) bool {
 	return service.PID > 0 && (service.Status == "active" || service.Status == "running")
 }
 
-func (h *Handler) finish(w http.ResponseWriter, r *http.Request, target string, code int, outcome result) {
-	if err := h.audit(r, "recovery.restart", target, outcome.Status); err != nil {
+func (h *Handler) finish(w http.ResponseWriter, r *http.Request, event, target string, code int, outcome result) {
+	if err := h.audit(r, event, target, outcome.Status); err != nil {
 		outcome.Error = "The restart outcome could not be written to the audit log. Check the service status."
 		outcome.Status = "audit_failed"
 		outcome.VerifiedAt = nil
