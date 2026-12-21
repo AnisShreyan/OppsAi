@@ -100,6 +100,58 @@ PY
   echo "Open https://$domain/ and sign in with your dashboard account."
 }
 
+configure_bubblewrap() {
+  local profile=/etc/apparmor.d/bwrap-userns-restrict
+  local packaged=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+  local restricted=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+  apt-get update
+  apt-get install -y bubblewrap
+  if [[ -r $restricted && $(cat "$restricted") == 1 ]]; then
+    apt-get install -y apparmor-utils
+    if [[ ! -f $profile ]]; then
+      apt-get install -y apparmor-profiles
+      if [[ ! -f $profile ]]; then
+        [[ -f $packaged && ! -L $profile ]] || {
+          echo 'The distribution Bubblewrap AppArmor profile is unavailable.' >&2
+          return 1
+        }
+        install -m 0644 "$packaged" "$profile"
+      fi
+    fi
+    apparmor_parser -r "$profile"
+  fi
+  if [[ -x /usr/local/bin/bwrap && ! /usr/local/bin/bwrap -ef /usr/bin/bwrap ]]; then
+    echo 'A different Bubblewrap at /usr/local/bin/bwrap takes precedence. Review that binary before retrying.' >&2
+    return 1
+  fi
+  runuser -u oppsai -- /usr/bin/bwrap --unshare-user --unshare-net \
+    --ro-bind / / /usr/bin/true
+}
+
+update_dashboard() {
+  set -euo pipefail
+  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+  local config=/etc/oppsai/config.json
+  local updater digest
+  updater=$(curl --disable -fsSL --proto '=https' --proto-redir '=https' \
+    https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.2/update-alpha.sh)
+  # Check the downloaded file before evaluating it. Command substitution strips
+  # trailing newlines, so restore the release script's final newline here.
+  digest=5287495d12f2ba3da73f532d9732ce626a55a880053513474a1aedebbd0a7a54
+  printf '%s\n' "$updater" | sha256sum | awk -v expected="$digest" '$1 == expected { ok=1 } END { exit !ok }'
+  bash -c "$updater" oppsai
+  if [[ -f $config ]] && { [[ -x /usr/local/bin/codex || -x /usr/bin/codex ]] ||
+      python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1])).get("codexBinary"))' "$config"; }; then
+    configure_bubblewrap
+    systemctl restart oppsai.service
+    for attempt in {1..15}; do
+      if runuser -u oppsai -- /usr/local/bin/oppsai doctor --config "$config"; then return; fi
+      sleep 1
+    done
+    return 1
+  fi
+}
+
 install_codex() {
   set -euo pipefail
   cd /
@@ -108,7 +160,8 @@ install_codex() {
   local config=/etc/oppsai/config.json binary digest name
   [[ -f $config ]] && id oppsai >/dev/null || { echo 'Install OppsAi first.' >&2; exit 1; }
   apt-get update
-  apt-get install -y bubblewrap python3
+  apt-get install -y python3
+  configure_bubblewrap
   binary=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("codexBinary") or "")' "$config")
   if [[ -z $binary ]]; then
     binary=/usr/local/bin/codex
@@ -152,19 +205,19 @@ install_codex() {
 }
 
 main() {
-  local archive=oppsai_0.1.0-alpha.1_linux_test.tar.gz
-  local digest=3a94e4a2d460ce9a737da0e3f67ae99dc91a4717ec5dab19ce87f67c1ca626e9
-  local url=https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.1
+  local archive=oppsai_0.1.0-alpha.2_linux_test.tar.gz
+  local digest=fec8cd4f96d2ad80bc385cbd1beb641f919382f8a2d8fd0387ca3be03540dc6e
+  local url=https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.2
   local arch tool
   local -a elevate=()
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
   unset TAR_OPTIONS
   umask 077
   case "${1:-}" in
-    ''|--verify-only|--codex-only) ;;
-    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only]' >&2; exit 2 ;;
+    ''|--verify-only|--codex-only|--update) ;;
+    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update]' >&2; exit 2 ;;
   esac
-  echo 'OppsAi v0.1.0-alpha.1 | Disposable test VPS only'
+  echo 'OppsAi v0.1.0-alpha.2 | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
   . /etc/os-release
   case "$ID:${VERSION_ID:-}" in
@@ -185,7 +238,11 @@ main() {
     command -v "$tool" >/dev/null || { echo "Missing $tool. Follow Prepare the Linux host in the README." >&2; exit 1; }
   done
   local codex_setup answer
-  codex_setup="$(declare -f install_codex); install_codex"
+  if [[ ${1:-} == --update ]]; then
+    "${elevate[@]}" bash -c "$(declare -f configure_bubblewrap update_dashboard); update_dashboard"
+    return
+  fi
+  codex_setup="$(declare -f configure_bubblewrap install_codex); install_codex"
   if [[ ${1:-} == --codex-only ]]; then
     "${elevate[@]}" bash -c "$codex_setup"
     return
@@ -200,7 +257,7 @@ main() {
   printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
   tar -xzf "$archive" --strip-components=1
   openssl dgst -sha256 -verify test.pub -signature install.sh.sig install.sh
-  OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.1 "linux_$arch"
+  OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.2 "linux_$arch"
   if [[ ${1:-} == --verify-only ]]; then echo 'Verification complete. Nothing installed.'; return; fi
   echo '[3/3] Installing dashboard and agent. Enter your sudo password if prompted.'
   echo 'Choose a dashboard username and a password of at least 12 bytes. Password input is hidden.'
