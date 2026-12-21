@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { FileCode, Sparkles } from '@lucide/svelte';
-	import { api, errorMessage, type Project } from '../api';
+	import { api, errorMessage, request as fetchAPI, type Project } from '../api';
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 
@@ -39,14 +39,35 @@
 		busy = 'generating';
 		const controller = new AbortController();
 		request = controller;
+		let jobPath: string | undefined;
 		try {
-			const draft = await api<{ files: File[] }>('/projects/draft', 'POST', { kind, brief }, controller.signal);
-			if (!draft?.files?.length) throw new Error('Codex returned no files for review.');
-			result = draft.files;
-			selected = 0;
+			const started = await api<{ id: string }>('/projects/draft/jobs', 'POST', { kind, brief }, controller.signal);
+			jobPath = '/projects/draft/jobs/' + encodeURIComponent(started.id);
+			const signal = controller.signal;
+			while (!signal.aborted) {
+				const response = await fetchAPI(jobPath, { signal });
+				if (response.status !== 202) {
+					const draft: { files: File[] } = await response.json();
+					if (!draft?.files?.length) throw new Error('Codex returned no files for review.');
+					result = draft.files;
+					selected = 0;
+					break;
+				}
+				await new Promise<void>((resolve) => {
+					function next() {
+						clearTimeout(timer);
+						signal.removeEventListener('abort', next);
+						resolve();
+					}
+					const timer = setTimeout(next, 1500);
+					signal.addEventListener('abort', next, { once: true });
+					if (signal.aborted) next();
+				});
+			}
 		} catch (cause) {
 			if (!controller.signal.aborted) error = errorMessage(cause);
 		} finally {
+			if (jobPath) void fetchAPI(jobPath, { method: 'DELETE', keepalive: true }).catch(() => {});
 			request = undefined;
 			busy = undefined;
 		}
@@ -138,6 +159,7 @@
 				/>
 			</label>
 		{/if}
+		{#if busy === 'generating'}<p class="support-note" role="status">Codex is generating the project files…</p>{/if}
 		{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 		<div class="actions">
 			{#if busy === 'generating'}

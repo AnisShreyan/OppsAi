@@ -4,8 +4,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AnisShreyan/OppsAi/internal/platform"
@@ -31,6 +33,10 @@ func allowedWorkloadPort(port int, running bool, excluded []string) bool {
 }
 
 func serveWorkloadReverseProxy(w http.ResponseWriter, r *http.Request, transport *http.Transport, port int, forwardedProto string) {
+	proxyWorkload(w, r, transport, port, forwardedProto, "")
+}
+
+func proxyWorkload(w http.ResponseWriter, r *http.Request, transport *http.Transport, port int, forwardedProto, prefix string) {
 	targetHost := "127.0.0.1:" + strconv.Itoa(port)
 	proxy := httputil.ReverseProxy{
 		Transport: transport,
@@ -41,7 +47,24 @@ func serveWorkloadReverseProxy(w http.ResponseWriter, r *http.Request, transport
 			p.Out.Header.Del(platform.DomainProofHeader)
 			p.Out.Header.Set("X-Forwarded-Host", p.In.Host)
 			p.Out.Header.Set("X-Forwarded-Proto", forwardedProto)
+			p.Out.Header.Del("X-Forwarded-Prefix")
+			if prefix != "" {
+				p.Out.Header.Set("X-Forwarded-Prefix", prefix)
+			}
 		},
+	}
+	if prefix != "" {
+		proxy.ModifyResponse = func(response *http.Response) error {
+			location, err := url.Parse(response.Header.Get("Location"))
+			if err == nil && location.Host == "" && location.Scheme == "" && strings.HasPrefix(location.Path, "/") {
+				location.Path = prefix + location.Path
+				location.RawPath = ""
+				response.Header.Set("Location", location.String())
+			}
+			// Constrain service workers to their default project path scope.
+			response.Header.Del("Service-Worker-Allowed")
+			return nil
+		}
 	}
 	proxy.ServeHTTP(w, r)
 }

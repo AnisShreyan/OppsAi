@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AnisShreyan/OppsAi/internal/platform"
+	"github.com/go-chi/chi/v5"
 )
 
 // Static is the public/local project listener handler for static snapshots
@@ -39,6 +40,24 @@ func (h Handler) Static(dashboardOrigin string) http.Handler {
 			if !projectIDPattern.MatchString(id) {
 				http.NotFound(w, r)
 				return
+			}
+			if h.DB != nil {
+				var projectRuntime string
+				if err := h.DB.QueryRowContext(r.Context(), "SELECT runtime FROM projects WHERE id=?", id).Scan(&projectRuntime); err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				if projectRuntime != "static" {
+					if !hasSlash {
+						redirectDirectory(w, r)
+						return
+					}
+					request := r.Clone(r.Context())
+					request.URL.Path = "/" + name
+					request.URL.RawPath = ""
+					h.servePublishedWorkload(w, request, id, transport, origin.Scheme, "/p/"+id)
+					return
+				}
 			}
 			h.serveStatic(w, r, id, name, hasSlash)
 			return
@@ -70,19 +89,41 @@ func (h Handler) serveSubdomainProject(w http.ResponseWriter, r *http.Request, r
 		h.serveStatic(w, r, id, strings.TrimPrefix(r.URL.Path, "/"), true)
 		return
 	}
+	h.servePublishedWorkload(w, r, id, transport, "http", "")
+}
+
+func (h Handler) servePublishedWorkload(w http.ResponseWriter, r *http.Request, id string, transport *http.Transport, scheme, prefix string) {
 	if h.Workloads == nil {
-		http.Error(w, "project unavailable", http.StatusServiceUnavailable)
+		http.NotFound(w, r)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
 	result, err := h.Workloads.Workload(ctx, platform.WorkloadRequest{Action: "endpoint", ID: id})
 	if err != nil || !allowedWorkloadPort(result.Port, result.Running, h.ExcludedListeners) {
 		http.Error(w, "project unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	serveWorkloadReverseProxy(w, r, transport, result.Port, "http")
+	proxyWorkload(w, r, transport, result.Port, scheme, prefix)
+}
+
+const previewPolicy = "sandbox; default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; media-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+func (h Handler) preview(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	// Serve only an activated snapshot, under the authenticated API.
+	if !projectIDPattern.MatchString(id) || encodedSeparator(r.URL.RawPath) {
+		http.NotFound(w, r)
+		return
+	}
+	h.serveSnapshot(w, r, id, chi.URLParam(r, "*"), true, true)
 }
 
 func (h Handler) serveStatic(w http.ResponseWriter, r *http.Request, id, name string, hasSlash bool) {
+	h.serveSnapshot(w, r, id, name, hasSlash, false)
+}
+
+func (h Handler) serveSnapshot(w http.ResponseWriter, r *http.Request, id, name string, hasSlash, preview bool) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -149,13 +190,27 @@ func (h Handler) serveStatic(w http.ResponseWriter, r *http.Request, id, name st
 	defer file.Close()
 
 	headers := w.Header()
-	headers.Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+	if preview {
+		headers.Set("Content-Security-Policy", previewPolicy)
+	} else {
+		headers.Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+	}
 	headers.Set("Referrer-Policy", "no-referrer")
 	headers.Set("X-Content-Type-Options", "nosniff")
 	headers.Set("Cache-Control", "no-store")
 	contentType := mime.TypeByExtension(filepath.Ext(name))
 	if contentType == "" {
 		contentType = "application/octet-stream"
+	}
+	if preview {
+		switch {
+		case strings.HasPrefix(contentType, "text/html"), strings.HasPrefix(contentType, "text/css"),
+			strings.HasPrefix(contentType, "image/"), strings.HasPrefix(contentType, "font/"),
+			strings.HasPrefix(contentType, "audio/"), strings.HasPrefix(contentType, "video/"):
+		default:
+			http.NotFound(w, r)
+			return
+		}
 	}
 	headers.Set("Content-Type", contentType)
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)

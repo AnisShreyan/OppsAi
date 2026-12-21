@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AnisShreyan/OppsAi/internal/api"
+	"github.com/AnisShreyan/OppsAi/internal/auth"
 	"github.com/AnisShreyan/OppsAi/internal/database"
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/sys/unix"
@@ -274,5 +276,58 @@ func TestLoopbackStaticOriginAndAutoDeploy(t *testing.T) {
 	h.ExcludedListeners = []string{"127.0.0.1:" + strconv.Itoa(backendPort)}
 	if code := assetRequest(h.Static("http://127.0.0.1:18088"), "svc01upper.localhost:18089", http.MethodGet, "/").Code; code != http.StatusServiceUnavailable {
 		t.Fatalf("excluded listener port must be blocked: %d", code)
+	}
+}
+
+func TestPrivateStaticDeployment(t *testing.T) {
+	h, source, _ := fixture(t)
+	h.Origin = ""
+	writeFile(t, source, "style.css", "body { color: blue; }")
+	writeFile(t, source, "client.js", "alert(1)")
+	service := auth.New(h.DB)
+	const password = "private preview test password"
+	if _, err := service.Setup(context.Background(), "owner", password); err != nil {
+		t.Fatal(err)
+	}
+	token, session, err := service.Login(context.Background(), "owner", password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRecorder()
+	auth.SetCookie(login, token, session)
+	cookie := login.Result().Cookies()[0]
+	router := api.New(api.Options{Database: h.DB, Auth: service, Origin: dashboard, Register: h.Routes})
+	call := func(method, path, body string, signedIn bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Origin", dashboard)
+		req.Header.Set("Content-Type", "application/json")
+		if signedIn {
+			req.AddCookie(cookie)
+			req.Header.Set("X-CSRF-Token", session.CSRF)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	deployment := "/api/projects/" + projectID + "/deployment"
+	rec := call(http.MethodPost, deployment, `{"action":"deploy"}`, true)
+	var published result
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &published) != nil ||
+		published.Active == "" || published.URL != "" || published.PreviewURL != deployment+"/preview/" {
+		t.Fatalf("private deployment: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(http.MethodGet, published.PreviewURL, "", false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated preview: %d", rec.Code)
+	}
+	rec = call(http.MethodGet, published.PreviewURL, "", true)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "first release") ||
+		rec.Header().Get("Content-Security-Policy") != previewPolicy {
+		t.Fatalf("preview: %d %s, CSP: %q", rec.Code, rec.Body, rec.Header().Get("Content-Security-Policy"))
+	}
+	if rec := call(http.MethodGet, published.PreviewURL+"style.css", "", true); rec.Code != http.StatusOK {
+		t.Fatalf("preview stylesheet: %d", rec.Code)
+	}
+	if rec := call(http.MethodGet, published.PreviewURL+"client.js", "", true); rec.Code != http.StatusNotFound {
+		t.Fatalf("preview served JavaScript: %d", rec.Code)
 	}
 }

@@ -24,16 +24,19 @@ Module `github.com/AnisShreyan/OppsAi`. All API paths start with `/api`. Except 
 | GET /api/services/{name}/logs | `{logs:string}` |
 | POST /api/services/{name}/actions | `{action}`; start, stop, restart, enable, disable |
 | GET /api/projects | Array of `{id,name,path,runtime,createdAt}` |
-| GET /api/projects/capabilities | `{empty,import,clone,deploy,domains,workloads,ai}` |
+| GET /api/projects/capabilities | `{empty,import,clone,deploy,domains,workloads,ai,deploymentJobs}` |
 | GET /api/projects/discover | Array of `{name,path,runtime}` for workspace directories |
 | GET /api/projects/inventory | Running workload array of `{name,kind,status,pid?,projectPath?,stack?,ports?}`. Workspace paths are relative. |
 | POST /api/projects/draft | `{kind,brief}` → `{files:[{path,content}]}`. Kind is `static`, `container`, `stack`, or `compose`. |
-| POST /api/projects/draft/save | `{name,path,kind,files:[{path,content}]}` → 201 project object (with `liveUrl?`, `deployError?` when auto-deployed) |
+| POST /api/projects/draft/jobs | Same input as `/projects/draft`. Returns 202 with `{id}` immediately. A session owns its job. |
+| GET /api/projects/draft/jobs/{id} | 202 with `{status:"generating"}` while running. On completion returns the draft or its provider error. Completed results remain available for up to 10 minutes while the server is running. |
+| DELETE /api/projects/draft/jobs/{id} | 204. Cancels an active job or discards its stored result. |
+| POST /api/projects/draft/save | `{name,path,kind,files:[{path,content}]}` → 201 project object (with `deploymentQueued?` and `deployError?`) |
 | POST /api/projects | `{name,path,method,repository}`; empty, import, clone |
 | GET /api/projects/{id} | Project object |
 | GET /api/projects/{id}/rag | Optional `?q=`. Bounded workspace retrieval index `{searchMode,indexedFiles,totalBytes,totalChunks,truncated,query,chunks:[{path,startLine,endLine,score,snippet}]}`. |
 | POST /api/projects/{id}/build | `{prompt,model?,effort?,query?}` → `{summary,model?,usage?,searchMode,context,files:[{path,action,status,content,currentContent?}]}` for operator review. |
-| POST /api/projects/{id}/build/apply | `{files:[{path,action,content}]}` → `{applied,runtime,files:[string],liveUrl?,deployError?}` inside the project workspace. |
+| POST /api/projects/{id}/build/apply | `{files:[{path,action,content}]}` → `{applied,runtime,files:[string],deploymentQueued?,deployError?}` inside the project workspace. |
 | GET /api/incidents | Array of `{id,title,severity,status,summary,firstSeen,lastSeen,service?}` |
 | POST /api/incidents/{id}/recovery | `{diagnose?: boolean}` → `{id,incidentId,service,action,observedStatus,evidence,risk,expiresAt,diagnosis?}` for a restart. An AI recommendation of `observe` has no `id` or `expiresAt`. An empty object requests the manual plan. |
 | POST /api/incidents/{id}/recovery/{planId}/approve | `{confirmed:true}` → `{status:"verified",service,observedStatus,verifiedAt}` after observed recovery |
@@ -61,7 +64,7 @@ Default config path `/etc/oppsai/config.json`, override with `--config`. JSON ke
 
 `codexBinary` optionally sets the absolute path to a trusted Codex executable. The default lookup checks `/usr/local/bin/codex`, `/usr/bin/codex`, then the dashboard service's executable search path. The assistant runs on Linux under the nonroot dashboard identity. Its state directories `codex-work` and `codex-home` are beside the configured database.
 
-`staticListen` and `staticOrigin` optionally enable a separate static/site listener and distinct HTTPS hostname (or a distinct loopback HTTP origin). GET/POST `/api/projects/{id}/deployment` expose bounded snapshot publication and rollback for static projects. POST accepts `{action:"deploy"|"rollback"}`. Successful responses carry `{active,previous,url}`. Public assets are available through the static listener under `/p/{project-id}/` with the configured Host header, and when `staticOrigin` uses loopback `http://localhost:<port>`, both static sites and deployed workloads are also routed via `http://{project-id}.localhost:<port>/`.
+`staticListen` and `staticOrigin` optionally enable a separate static/site listener and distinct HTTPS hostname (or a distinct loopback HTTP origin). GET/POST `/api/projects/{id}/deployment` expose bounded snapshot publication and rollback for static projects. POST accepts `{action:"deploy"|"rollback"}`. Successful responses carry `{active,previous,url,previewUrl?}`. Static snapshots can be created without a public hostname. Their authenticated preview at `/api/projects/{id}/deployment/preview/` serves HTML, styles, and media under a sandbox policy that disables scripts and forms. Public assets are available through the static listener under `/p/{project-id}/` with the configured Host header, Both static snapshots and healthy running apps are served under `/p/{project-id}/`. Applications behind this prefix should use relative browser URLs or honor `X-Forwarded-Prefix`. When `staticOrigin` uses loopback `http://localhost:<port>`, both static sites and deployed workloads are also routed via `http://{project-id}.localhost:<port>/`.
 
 GET `/api/projects/{id}/health` returns `{enabled,status,port?,path?,httpStatus?,checkedAt?}`. PUT accepts `{port,path}`, and DELETE disables the check. The checker uses plain HTTP to 127.0.0.1, skips OppsAi listener ports and does not follow redirects.
 
@@ -71,6 +74,8 @@ Static projects keep the snapshot contract above. For other projects, the dashbo
 
 | Endpoint | Input or response |
 | --- | --- |
+| GET /api/projects/{id}/deployment/job | `{status,message}`. Status is `idle`, `queued`, `running`, `ready`, or `failed`. |
+| POST /api/projects/{id}/deployment/job | 202 with `{status:"queued"}`. Builds the saved project as a background job. |
 | GET /api/projects/{id}/configuration | `{runtime,port,healthPath}`; derives defaults from the registered runtime until saved |
 | PUT /api/projects/{id}/configuration | Same fields. Runtime is `node`, `go`, `python`, `rust`, `php`, `docker`, or `stack`. Port is 1024–65535 inside the container. The health path must be a plain absolute path. |
 | GET /api/projects/{id}/environment | `{names: string[]}` |
@@ -80,7 +85,7 @@ Static projects keep the snapshot contract above. For other projects, the dashbo
 | POST /api/projects/{id}/deployment/cancel | 202 when cancellation was requested for an in-flight operation, 409 otherwise |
 | GET /api/projects/{id}/deployment/logs | `{logs:string}` with bounded latest build and active application output |
 
-The mutation request remains open while working. One project can mutate at a time. A managed deployment verifies an HTTP 2xx response without redirects before activating its candidate. Rollback starts and verifies the retained container, including its original runtime environment. Canceling an in-flight request aborts work before activation when the commit has not occurred. An accepted cancellation can take time to clean up.
+Draft save and Codex apply queue deployment in SQLite. The queue is independent of the browser connection and resumes after a dashboard restart. The explicit deployment action endpoint remains synchronous. One project can mutate at a time. A managed deployment verifies an HTTP 2xx response without redirects before activating its candidate. Rollback starts and verifies the retained container, including its original runtime environment. Canceling an in-flight request aborts work before activation when the commit has not occurred. An accepted cancellation can take time to clean up.
 
 ### Multi-service stacks
 

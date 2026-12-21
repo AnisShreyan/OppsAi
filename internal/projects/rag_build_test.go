@@ -189,7 +189,7 @@ func TestProjectBuildReviewAndApply(t *testing.T) {
 	}
 }
 
-func TestApplyBuildAutoDeployReturnsLiveURLAndNonFatalError(t *testing.T) {
+func TestApplyBuildQueuesDeploymentAndReportsQueueFailure(t *testing.T) {
 	workspace := t.TempDir()
 	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -210,11 +210,11 @@ func TestApplyBuildAutoDeployReturnsLiveURLAndNonFatalError(t *testing.T) {
 		DB:          db,
 		Workspace:   workspace,
 		AIConnected: func() bool { return true },
-		AutoDeploy: func(_ context.Context, id, folder, runtime string) (string, error) {
+		QueueDeploy: func(_ context.Context, id string) error {
 			if shouldFail {
-				return "", errors.New("systemd unit failed")
+				return errors.New("queue write failed")
 			}
-			return "http://localhost:18089/p/" + id + "/", nil
+			return nil
 		},
 	}
 	r := chi.NewRouter()
@@ -229,14 +229,14 @@ func TestApplyBuildAutoDeployReturnsLiveURLAndNonFatalError(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var first struct {
-		Runtime     string `json:"runtime"`
-		LiveURL     string `json:"liveUrl"`
-		DeployError string `json:"deployError"`
+		Runtime          string `json:"runtime"`
+		DeploymentQueued bool   `json:"deploymentQueued"`
+		DeployError      string `json:"deployError"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &first); err != nil {
 		t.Fatal(err)
 	}
-	if first.Runtime != "static" || first.LiveURL != "http://localhost:18089/p/cats-id/" || first.DeployError != "" {
+	if first.Runtime != "static" || !first.DeploymentQueued || first.DeployError != "" {
 		t.Fatalf("unexpected apply live URL response: %+v", first)
 	}
 
@@ -249,13 +249,13 @@ func TestApplyBuildAutoDeployReturnsLiveURLAndNonFatalError(t *testing.T) {
 		t.Fatalf("expected non-fatal 200 when auto-deploy errors, got %d: %s", rec2.Code, rec2.Body.String())
 	}
 	var second struct {
-		LiveURL     string `json:"liveUrl"`
-		DeployError string `json:"deployError"`
+		DeploymentQueued bool   `json:"deploymentQueued"`
+		DeployError      string `json:"deployError"`
 	}
 	if err := json.Unmarshal(rec2.Body.Bytes(), &second); err != nil {
 		t.Fatal(err)
 	}
-	if second.LiveURL != "" || !strings.Contains(second.DeployError, "automatic deployment failed") {
+	if second.DeploymentQueued || !strings.Contains(second.DeployError, "deployment could not be queued") {
 		t.Fatalf("expected deployError on failed auto-deploy, got %+v", second)
 	}
 }

@@ -66,15 +66,15 @@ func TestStaticOriginURLAcceptsLoopbackHTTP(t *testing.T) {
 	}
 }
 
-func TestAutoDeploySkipsWhenUnavailable(t *testing.T) {
+func TestAutoDeployReportsUnavailable(t *testing.T) {
 	h := Handler{}
 	url, err := h.AutoDeploy(context.Background(), "p1", "app", "static")
-	if err != nil || url != "" {
-		t.Fatalf("expected empty URL without error when static origin unset, got (%q, %v)", url, err)
+	if err == nil || url != "" {
+		t.Fatalf("expected unavailable private state, got (%q, %v)", url, err)
 	}
 	url, err = h.AutoDeploy(context.Background(), "p1", "app", "compose")
-	if err != nil || url != "" {
-		t.Fatalf("expected compose auto-deploy skip, got (%q, %v)", url, err)
+	if !errors.Is(err, errDeploymentRuntime) || url != "" {
+		t.Fatalf("expected unsupported compose runtime, got (%q, %v)", url, err)
 	}
 }
 

@@ -228,7 +228,10 @@ func (h Handler) applyBuild(w http.ResponseWriter, r *http.Request) {
 
 	nextRuntime := detectRuntime(root)
 	if nextRuntime != project.Runtime {
-		_, _ = h.DB.ExecContext(r.Context(), "UPDATE projects SET runtime=? WHERE id=?", nextRuntime, project.ID)
+		if _, err := h.DB.ExecContext(r.Context(), "UPDATE projects SET runtime=? WHERE id=?", nextRuntime, project.ID); err != nil {
+			api.Error(w, http.StatusInternalServerError, "files applied but the project runtime could not be updated")
+			return
+		}
 	}
 	h.record(r, "project.build.apply", project.Path, "success")
 	response := map[string]any{
@@ -236,13 +239,11 @@ func (h Handler) applyBuild(w http.ResponseWriter, r *http.Request) {
 		"runtime": nextRuntime,
 		"files":   appliedPaths,
 	}
-	if h.AutoDeploy != nil {
-		url, deployErr := h.AutoDeploy(r.Context(), project.ID, project.Path, nextRuntime)
-		if url != "" {
-			response["liveUrl"] = url
-		}
-		if deployErr != nil {
-			response["deployError"] = "Files applied, but automatic deployment failed. Check Deployment for details."
+	if h.QueueDeploy != nil && nextRuntime != "compose" {
+		queued, message := h.queueDeployment(r.Context(), project.ID)
+		response["deploymentQueued"] = queued
+		if message != "" {
+			response["deployError"] = message
 		}
 	}
 	api.JSON(w, http.StatusOK, response)

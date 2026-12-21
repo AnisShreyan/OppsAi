@@ -425,6 +425,7 @@ test('configures a managed workload, cancels deployment, and verifies a project 
 
 test('finds a live project service and requires source review before saving an AI-generated stack', async (t) => {
 	let aiConnected = true;
+	let draftPolls = 0;
 	const files = [
 		{ path: 'Dockerfile', content: 'FROM scratch\n' },
 		{ path: 'oppsai-stack.json', content: '{"services":["worker"]}' },
@@ -438,7 +439,11 @@ test('finds a live project service and requires source review before saving an A
 		'GET /api/projects/discover': () => json([]),
 		'GET /api/projects/inventory': () => json([{ name: 'worker', kind: 'docker', status: 'running', stack: 'demo', ports: ['127.0.0.1:9000'] }]),
 		'GET /api/projects/capabilities': () => json({ ai: true, empty: true, workloads: true }),
-		'POST /api/projects/draft': () => json({ files }),
+		'POST /api/projects/draft/jobs': () => ({ status: 202, json: { id: 'draft-job' } }),
+		'GET /api/projects/draft/jobs/draft-job': () => ++draftPolls === 1
+			? { status: 202, json: { status: 'generating' } }
+			: json({ files }),
+		'DELETE /api/projects/draft/jobs/draft-job': () => empty,
 		'POST /api/projects/draft/save': () => json({ id: 'stack', name: 'Demo stack', path: 'demo', runtime: 'stack', createdAt: stamp, liveUrl: 'http://localhost:18089/p/stack/' })
 	}, { viewport: { width: 390, height: 844 } });
 
@@ -460,6 +465,7 @@ test('finds a live project service and requires source review before saving an A
 	await button(page, 'Generate draft').click();
 	await visible(heading(page, 'Review project files'));
 	assert.equal(await page.getByRole('textbox', { name: 'Dockerfile', exact: true }).inputValue(), files[0].content);
+	assert.equal(draftPolls, 2);
 	assert.equal(requests.some(({ key }) => key === 'POST /api/projects/draft/save'), false);
 	await page.getByLabel('Project name').fill('Demo stack');
 	await page.getByLabel('Project directory').fill('demo');
@@ -682,4 +688,27 @@ test('retries a transient gateway failure on the assistant status probe', async 
 	await button(page, 'Connect').click();
 	assert.equal(checks, 2);
 	assert.equal(requests.some(({ key }) => key.startsWith('POST /api/ai/')), false);
+});
+
+test('opens Deployment and creates a private static snapshot without public hosting', async (t) => {
+	const project = { id: 'puppy', name: 'puppy-site', path: 'puppy-site', runtime: 'static', createdAt: stamp };
+	const previewUrl = '/api/projects/puppy/deployment/preview/';
+	const { page } = await dashboard(t, {
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/puppy': () => json(project),
+		'GET /api/projects/discover': () => json([]),
+		'GET /api/projects/inventory': () => json([]),
+		'GET /api/projects/capabilities': () => json({ empty: true, deploy: false }),
+		'GET /api/projects/puppy/deployment': () => json({}),
+		'POST /api/projects/puppy/deployment': () => json({ active: 'snapshot', previewUrl })
+	});
+	await page.goto(origin + '/#projects');
+	await button(page, project.name).click();
+	await button(page, 'Deployment').click();
+	await visible(page.getByText(/Snapshots are available as signed-in previews/));
+	await button(page, 'Deploy snapshot').click();
+	await button(page, 'Start deployment').click();
+	await visible(page.getByText('Private snapshot ready.', { exact: true }));
+	assert.equal(await page.getByRole('link', { name: 'Open preview' }).getAttribute('href'), previewUrl);
+	assert.equal(await page.getByRole('link', { name: 'Open site' }).count(), 0);
 });

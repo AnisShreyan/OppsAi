@@ -1,5 +1,26 @@
 # Verification and progress
 
+## Automatic project deployment queue · 2026-12-21
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, and `npm --prefix web test` | Passed on macOS ARM64, including all 19 browser tests. |
+| `go test -tags frontend ./...` and `go vet -tags frontend ./...` | Passed on macOS ARM64. Added a queue test that resumes an interrupted deployment. |
+| Docker Desktop `oppsai-local` with Ubuntu 24.04 and rootless Podman 4.9.3 | A signed-in smoke fixture saved and automatically served a static page, Dockerfile API, and two-service stack through the project listener. A failed stack update preserved its active release. Installed the verified dashboard binary in the local container and checked the dashboard health endpoint. |
+| `bash scripts/enable-project-workloads.sh` in a separate Ubuntu systemd Docker container | Installed the worker dependencies, verified Podman's rootless socket and restarted the management agent. The local stack test required Ubuntu's `catatonit` package, which the bootstrap installs explicitly. |
+
+## Codex draft timeout and static project deployment · 2026-12-21
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web ci`, `npm --prefix web run check`, and `npm --prefix web run build` | Passed on macOS ARM64. Svelte reported zero diagnostics. npm reported the optional `fsevents` install-script advisory. |
+| `npm --prefix web test` | All 19 tests passed. Browser fixtures verified pending draft polling, file review before saving, and opening a private static snapshot when public hosting is disabled. |
+| `go test -tags frontend ./...` and `go vet -tags frontend ./...` | Passed on macOS ARM64. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c` for `./internal/projects` and `./internal/deployment` | Both suites passed in a disposable Ubuntu 24.04 ARM64 Lima guest. Verified draft submission returns while the provider is blocked, survives request cancellation, enforces session ownership, and can cancel the provider call. Verified private snapshot creation, rejected unauthenticated preview access, and enforced the sandbox response policy. |
+| `curl -fsS https://oppsai2.anis.ink/healthz` | The dashboard returned HTTP 200 after rollout. The VPS retained its `v0.1.0-alpha.2` version label. |
+
+The Linux AMD64 dashboard was rebuilt with `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags frontend` and installed over SSH. The installed checksum matched the local build, and the dashboard and management agent both reported active. Backed up the previous binary and SQLite database before restarting the dashboard. The VPS has no public static origin configured. Signed-in browser verification confirmed `puppy-site` became the active private snapshot and opened its Paws & Whiskers homepage. The live Codex request for “build a rest api” returned 202 and continued polling past the former proxy deadline, then returned 200 and opened Review project files with Dockerfile, app.py, index.html, README.md, and .dockerignore. The draft was left unsaved for review.
+
 ## Codex process auto-recovery, stderr diagnostics, and draft/build HTTP status mapping · 2026-12-21
 
 | Command or check | Result |

@@ -74,9 +74,9 @@ export type ProjectBuildResponse = {
 	context: RAGChunk[];
 	files: BuildFile[];
 };
-export type ProjectApplyResponse = { applied: number; runtime: string; files: string[]; liveUrl?: string; deployError?: string };
+export type ProjectApplyResponse = { applied: number; runtime: string; files: string[]; liveUrl?: string; deployError?: string; deploymentQueued?: boolean };
 export type ProjectSummary = { name: string; path: string; runtime: string };
-export type Project = ProjectSummary & { id: string | number; createdAt: string; liveUrl?: string; deployError?: string };
+export type Project = ProjectSummary & { id: string | number; createdAt: string; liveUrl?: string; deployError?: string; deploymentQueued?: boolean };
 export type Incident = { id: string; title: string; severity: string; status: string; summary: string; firstSeen: string; lastSeen: string; service?: string };
 export type PendingAILogin = { verificationUrl: string; userCode: string };
 export type AIStatus = {

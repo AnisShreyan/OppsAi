@@ -24,13 +24,14 @@ var projectPath = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 var pathConflict = errors.New("project path already exists")
 
 type Project struct {
-	ID          string     `json:"id,omitempty"`
-	Name        string     `json:"name"`
-	Path        string     `json:"path"`
-	Runtime     string     `json:"runtime"`
-	CreatedAt   *time.Time `json:"createdAt,omitempty"`
-	LiveURL     string     `json:"liveUrl,omitempty"`
-	DeployError string     `json:"deployError,omitempty"`
+	ID               string     `json:"id,omitempty"`
+	Name             string     `json:"name"`
+	Path             string     `json:"path"`
+	Runtime          string     `json:"runtime"`
+	CreatedAt        *time.Time `json:"createdAt,omitempty"`
+	LiveURL          string     `json:"liveUrl,omitempty"`
+	DeployError      string     `json:"deployError,omitempty"`
+	DeploymentQueued bool       `json:"deploymentQueued,omitempty"`
 }
 
 type Handler struct {
@@ -44,7 +45,7 @@ type Handler struct {
 	Audit                            audit.Store
 	Generate                         draftGenerator
 	Build                            projectBuilder
-	AutoDeploy                       func(ctx context.Context, id, folder, runtime string) (string, error)
+	QueueDeploy                      func(context.Context, string) error
 	AIConnected                      func() bool
 	Inventory                        func(context.Context) ([]platform.InventoryItem, error)
 }
@@ -58,10 +59,11 @@ func (h Handler) Routes(router chi.Router) {
 	router.Get("/projects/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		api.JSON(w, http.StatusOK, map[string]bool{
 			"empty": true, "import": true, "clone": h.canClone(), "deploy": h.DeployEnabled,
-			"ai":        h.canDraft(),
-			"build":     h.canBuild(),
-			"workloads": h.WorkloadsAvailable != nil && h.WorkloadsAvailable(r.Context()),
-			"domains":   h.DomainsAvailable != nil && h.DomainsAvailable(r.Context()),
+			"ai":             h.canDraft(),
+			"build":          h.canBuild(),
+			"deploymentJobs": h.QueueDeploy != nil,
+			"workloads":      h.WorkloadsAvailable != nil && h.WorkloadsAvailable(r.Context()),
+			"domains":        h.DomainsAvailable != nil && h.DomainsAvailable(r.Context()),
 		})
 	})
 	router.Post("/projects", h.create)

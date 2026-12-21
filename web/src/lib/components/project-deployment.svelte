@@ -6,8 +6,8 @@
 	import Dialog from './ui/dialog.svelte';
 	import State from './state.svelte';
 
-	let { projectId }: { projectId: string | number } = $props();
-	type Deployment = { active?: string; previous?: string; url?: string };
+	let { projectId, publicHosting }: { projectId: string | number; publicHosting: boolean } = $props();
+	type Deployment = { active?: string; previous?: string; url?: string; previewUrl?: string };
 	type Action = 'deploy' | 'rollback';
 	let deployment = $state<Deployment>();
 	let loading = $state(true);
@@ -18,6 +18,7 @@
 	let originHost = $state('');
 	let originHostname = $state('');
 	const endpoint = $derived('/projects/' + encodeURIComponent(projectId) + '/deployment');
+	const previewURL = $derived(deployment?.previewUrl === '/api' + endpoint + '/preview/' ? deployment.previewUrl : undefined);
 	const publishedURL = $derived(trustedURL(deployment?.url, originHost, originHostname, projectId));
 
 	function trustedURL(
@@ -67,7 +68,9 @@
 		try {
 			deployment = await api<Deployment>(endpoint, 'POST', { action });
 			if (!deployment.active) throw new Error('The server did not confirm an active deployment.');
-			notice = action === 'deploy' ? 'Static snapshot published.' : 'Previous snapshot restored.';
+			notice = action === 'deploy'
+				? (deployment.url ? 'Static snapshot published.' : 'Private snapshot ready.')
+				: 'Previous snapshot restored.';
 		} catch (cause) {
 			error = errorMessage(cause);
 			deployment = undefined;
@@ -76,6 +79,10 @@
 		}
 	}
 </script>
+
+{#if !publicHosting}
+	<p class="support-note">Snapshots are available as signed-in previews with scripts disabled. Public hosting needs a separate HTTPS hostname. <a href="https://github.com/AnisShreyan/OppsAi/blob/main/docs/install.md#publish-static-projects-through-an-existing-https-proxy" target="_blank" rel="noopener noreferrer">Static hosting setup</a></p>
+{/if}
 
 <div class="toolbar">
 	<Button class="icon-button" aria-label="Refresh deployment" onclick={load} disabled={loading || !!busy}><RefreshCw size={16} /></Button>
@@ -92,6 +99,12 @@
 	<dl class="detail-list panel detail-panel">
 		<div><dt>Active snapshot</dt><dd class="mono">{deployment.active}</dd></div>
 		<div><dt>Previous snapshot</dt><dd class="mono">{deployment.previous || '—'}</dd></div>
+		{#if previewURL}
+			<div>
+				<dt>Private preview</dt>
+				<dd><a class="button button-outline" href={previewURL} target="_blank" rel="noopener noreferrer">Open preview <ExternalLink size={14} /></a></dd>
+			</div>
+		{/if}
 		{#if publishedURL}
 			<div>
 				<dt>Published URL</dt>
@@ -102,7 +115,7 @@
 {/if}
 
 <Dialog open={!!confirming} title={confirming === 'rollback' ? 'Roll back deployment' : 'Deploy snapshot'} onclose={() => confirming = undefined}>
-	<p>{confirming === 'rollback' ? 'Restore the previous published snapshot? The live URL will serve that snapshot after activation.' : 'Publish the current static files to the live site?'}</p>
+	<p>{confirming === 'rollback' ? 'Restore the previous active snapshot?' : publicHosting ? 'Publish the current static files to the live site?' : 'Create a private snapshot of the current static files?'}</p>
 	<div class="actions">
 		<Button class="push" onclick={() => confirming = undefined}>Cancel</Button>
 		<Button variant="primary" onclick={() => confirming && execute(confirming)}>{confirming === 'rollback' ? 'Confirm rollback' : 'Start deployment'}</Button>

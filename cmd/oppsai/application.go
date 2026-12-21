@@ -40,6 +40,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		ExcludedListeners: []string{cfg.Listen, cfg.StaticListen, cfg.ProjectListen},
 	}
 	deploymentHandler.Init()
+	deploymentJobs := deployment.NewJobs(&deploymentHandler)
 	deployEnabled := cfg.StaticOrigin != ""
 	if deployEnabled {
 		if err := deploymentHandler.Validate(cfg.Origin); err != nil {
@@ -50,7 +51,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		Suffix: cfg.ProjectDomainSuffix, Ingress: cfg.ProjectIngressAddresses,
 		ExcludedListeners: []string{cfg.Listen, cfg.StaticListen, cfg.ProjectListen},
 	}
-	projectHandler := projects.Handler{EmbeddingAddress: cfg.EmbeddingAddress, EmbeddingModel: cfg.EmbeddingModel, DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled, WorkloadsAvailable: deploymentHandler.WorkloadAvailable, DomainsAvailable: domainHandler.Available, AutoDeploy: deploymentHandler.AutoDeploy}
+	projectHandler := projects.Handler{EmbeddingAddress: cfg.EmbeddingAddress, EmbeddingModel: cfg.EmbeddingModel, DB: db, Workspace: cfg.Workspace, PrivateDir: stateDir, Audit: auditStore, DeployEnabled: deployEnabled, WorkloadsAvailable: deploymentHandler.WorkloadAvailable, DomainsAvailable: domainHandler.Available, QueueDeploy: deploymentJobs.Enqueue}
 	incidentStore := incidents.Store{DB: db}
 	healthChecks := monitoring.NewHTTPChecks(db, auditStore, cfg.Listen, cfg.StaticListen, cfg.ProjectListen)
 	recoveryHandler := recovery.New(client, incidentStore.Fingerprint, func(r *http.Request) (string, error) {
@@ -95,7 +96,9 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	assistant := ai.Handler{Provider: provider, Audit: auditStore}
 	ctx, stop := context.WithCancel(context.Background())
 	var background sync.WaitGroup
+	draftJobs := projectHandler.DraftJobs(ctx)
 	background.Go(func() { provider.Restore(ctx) })
+	background.Go(func() { deploymentJobs.Run(ctx) })
 	background.Go(func() { monitor.Run(ctx) })
 	if len(cfg.AutoRestartUnits) > 0 {
 		background.Go(func() { recoveryHandler.RunAuto(ctx, db, cfg.AutoRestartUnits, auditStore.RecordContext) })
@@ -109,8 +112,10 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 			serviceHandler.Routes(router)
 			terminalHandler.Routes(router)
 			projectHandler.Routes(router)
+			draftJobs.Routes(router)
 			healthChecks.Routes(router)
 			deploymentHandler.Routes(router)
+			deploymentJobs.Routes(router)
 			domainHandler.Routes(router)
 			incidentStore.Routes(router)
 			recoveryHandler.Routes(router)
@@ -124,5 +129,5 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	if cfg.ProjectListen != "" {
 		listeners = append(listeners, applicationListener{Address: cfg.ProjectListen, Handler: domainHandler.Gateway()})
 	}
-	return listeners, func() { stop(); provider.Close(); background.Wait() }, nil
+	return listeners, func() { stop(); draftJobs.Close(); provider.Close(); background.Wait() }, nil
 }

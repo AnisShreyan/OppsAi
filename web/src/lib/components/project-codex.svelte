@@ -28,7 +28,7 @@
 		project: Project;
 		ai?: AIStatus;
 		onassist: (prompt: string) => void;
-		onapplied: (runtime: string, liveUrl?: string, deployError?: string) => void;
+		onapplied: (runtime: string, liveUrl?: string, deployError?: string, deploymentQueued?: boolean) => void;
 	} = $props();
 
 	let rag = $state<RAGResult>();
@@ -176,7 +176,7 @@
 			deployError = result.deployError ?? '';
 			applyNotice = `Applied ${result.applied} file change${result.applied === 1 ? '' : 's'} (runtime: ${result.runtime}).`;
 			proposal = undefined;
-			onapplied(result.runtime, result.liveUrl, result.deployError);
+			onapplied(result.runtime, result.liveUrl, result.deployError, result.deploymentQueued);
 			await loadRAG(searchTooLong ? '' : searchQuery);
 		} catch (cause) {
 			applyError = errorMessage(cause);

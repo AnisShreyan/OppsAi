@@ -8,12 +8,16 @@ import (
 	"github.com/AnisShreyan/OppsAi/internal/platform"
 )
 
-// AutoDeploy attempts to publish a project immediately after AI creation or update.
-// Returns an empty URL without error when automatic deployment is unavailable on this host.
+var (
+	errDeploymentRuntime = errors.New("deployment needs an index.html, a supported runtime, a Dockerfile, or a managed stack manifest")
+	errDeploymentEngine  = errors.New("container deployment requires a configured rootless Podman worker")
+)
+
+// AutoDeploy builds and verifies the current project source.
 func (h Handler) AutoDeploy(ctx context.Context, id, folder, runtime string) (string, error) {
 	if runtime == "static" {
-		if _, err := staticOriginURL(h.Origin); err != nil {
-			return "", nil
+		if err := h.validateSnapshotState(); err != nil {
+			return "", err
 		}
 		if h.operations != nil {
 			opCtx, finish, ok := h.operations.begin(ctx, id)
@@ -38,16 +42,20 @@ func (h Handler) AutoDeploy(ctx context.Context, id, folder, runtime string) (st
 		if err != nil {
 			return "", err
 		}
-		return h.result(id, updated).URL, nil
+		release := h.result(id, updated)
+		if release.URL != "" {
+			return release.URL, nil
+		}
+		return release.PreviewURL, nil
 	}
 
 	switch runtime {
 	case "node", "go", "python", "rust", "php", "docker", "stack":
 	default:
-		return "", nil
+		return "", errDeploymentRuntime
 	}
 	if !h.WorkloadAvailable(ctx) {
-		return "", nil
+		return "", errDeploymentEngine
 	}
 	cfg, vars, err := loadConfiguration(ctx, h.DB, id)
 	if err != nil {
@@ -56,7 +64,7 @@ func (h Handler) AutoDeploy(ctx context.Context, id, folder, runtime string) (st
 	cfg = suggestedConfig(cfg, runtime)
 	request := platform.WorkloadRequest{Action: "deploy", ID: id, Folder: folder, Config: &cfg, Environment: vars}
 	if !request.Valid() {
-		return "", nil
+		return "", platform.ErrWorkloadInvalid
 	}
 	if h.operations != nil {
 		opCtx, finish, ok := h.operations.begin(ctx, id)
@@ -67,6 +75,9 @@ func (h Handler) AutoDeploy(ctx context.Context, id, folder, runtime string) (st
 		ctx = opCtx
 	}
 	result, err := h.Workloads.Workload(ctx, request)
+	if err == nil && (!result.Running || !result.Verified || result.Port == 0) {
+		err = platform.ErrWorkloadHealth
+	}
 	outcome := "success"
 	if errors.Is(err, context.Canceled) {
 		outcome = "canceled"

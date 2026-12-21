@@ -51,7 +51,8 @@ type state struct {
 
 type result struct {
 	state
-	URL string `json:"url"`
+	URL        string `json:"url"`
+	PreviewURL string `json:"previewUrl,omitempty"`
 }
 
 func staticOriginURL(origin string) (*url.URL, error) {
@@ -122,7 +123,11 @@ func (h Handler) Validate(dashboardOrigin string) error {
 	if origin.Scheme == "http" && strings.EqualFold(dashboard.Host, origin.Host) {
 		return errUnavailable
 	}
-	if !filepath.IsAbs(h.StateDir) {
+	return h.validateSnapshotState()
+}
+
+func (h Handler) validateSnapshotState() error {
+	if runtime.GOOS != "linux" || !filepath.IsAbs(h.StateDir) {
 		return errUnavailable
 	}
 	info, err := os.Lstat(h.StateDir)
@@ -143,6 +148,8 @@ func (h Handler) Routes(router chi.Router) {
 		h.operations = &operations{}
 	}
 	router.Get("/projects/{id}/deployment", h.get)
+	router.Get("/projects/{id}/deployment/preview/*", h.preview)
+	router.Head("/projects/{id}/deployment/preview/*", h.preview)
 	router.Post("/projects/{id}/deployment", h.change)
 	router.Post("/projects/{id}/deployment/cancel", h.cancelOperation)
 	router.Get("/projects/{id}/deployment/logs", h.workloadLogs)
@@ -162,8 +169,8 @@ func (h Handler) get(w http.ResponseWriter, r *http.Request) {
 		h.workload(w, r, id, "", runtime, "status")
 		return
 	}
-	if _, err := staticOriginURL(h.Origin); err != nil {
-		deploymentError(w, errUnavailable)
+	if err := h.validateSnapshotState(); err != nil {
+		deploymentError(w, err)
 		return
 	}
 	current, err := loadState(h.projectDirectory(id))
@@ -199,8 +206,8 @@ func (h Handler) change(w http.ResponseWriter, r *http.Request) {
 		h.workload(w, r, id, folder, runtime, input.Action)
 		return
 	}
-	if _, err := staticOriginURL(h.Origin); err != nil {
-		deploymentError(w, errUnavailable)
+	if err := h.validateSnapshotState(); err != nil {
+		deploymentError(w, err)
 		return
 	}
 	operation, finish, ok := h.operations.begin(r.Context(), id)
@@ -227,22 +234,27 @@ func (h Handler) change(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) result(id string, next state) result {
-	var address string
+	response := result{state: next}
 	if next.Active != "" {
-		address = h.Origin + "/p/" + id + "/"
+		response.PreviewURL = "/api/projects/" + id + "/deployment/preview/"
+		if h.Origin != "" {
+			response.URL = h.Origin + "/p/" + id + "/"
+		}
 	}
-	return result{state: next, URL: address}
+	return response
 }
 
 func (h Handler) workloadLiveURL(id string, port int) string {
 	if port <= 0 {
 		return ""
 	}
-	if origin, err := staticOriginURL(h.Origin); err == nil &&
-		origin.Scheme == "http" && strings.EqualFold(origin.Hostname(), "localhost") {
-		return origin.Scheme + "://" + strings.ToLower(id) + "." + origin.Host + "/"
+	if origin, err := staticOriginURL(h.Origin); err == nil {
+		if origin.Scheme == "http" && strings.EqualFold(origin.Hostname(), "localhost") {
+			return origin.Scheme + "://" + strings.ToLower(id) + "." + origin.Host + "/"
+		}
+		return h.Origin + "/p/" + id + "/"
 	}
-	return "http://127.0.0.1:" + strconv.Itoa(port) + "/"
+	return ""
 }
 
 func (h Handler) projectDirectory(id string) string {

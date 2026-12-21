@@ -8,7 +8,12 @@
 	type Release = { active: string; previous: string; running: boolean; verified: boolean; port?: number; url?: string };
 	type Action = 'deploy' | 'rollback' | 'start' | 'stop' | 'restart';
 
-	let { environment, projectId }: { environment: boolean; projectId: string | number } = $props();
+	let { environment, projectId, queueDeployment, deploymentPending = false }: {
+		environment: boolean;
+		projectId: string | number;
+		queueDeployment?: () => Promise<void>;
+		deploymentPending?: boolean;
+	} = $props();
 	const root = $derived('/projects/' + encodeURIComponent(projectId));
 	const endpoint = $derived(root + '/deployment');
 	const confirmation: Record<Action, string> = {
@@ -113,6 +118,11 @@
 	}
 
 	async function run(action: Action) {
+		if (action === 'deploy' && queueDeployment) {
+			pending = undefined;
+			await queueDeployment();
+			return;
+		}
 		if (busy || saving || loading || (action === 'deploy' && unsavedConfiguration)) return;
 		busy = action;
 		pending = undefined;
@@ -218,7 +228,7 @@
 					<Button
 						variant="primary"
 						onclick={() => (pending = 'deploy')}
-						disabled={saving || loading || !!busy || !configuration?.runtime || unsavedConfiguration}
+						disabled={saving || loading || !!busy || deploymentPending || !configuration?.runtime || unsavedConfiguration}
 					>
 						Deploy
 					</Button>

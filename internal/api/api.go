@@ -158,6 +158,11 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 	})
 }
 
+func SessionID(r *http.Request) string {
+	session, _ := r.Context().Value(sessionKey{}).(auth.Session)
+	return session.ID
+}
+
 func current(r *http.Request) auth.Session { return r.Context().Value(sessionKey{}).(auth.Session) }
 
 func internal(w http.ResponseWriter, action string, err error) {

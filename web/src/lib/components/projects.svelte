@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { ArrowLeft, ExternalLink, Folder, FolderOpen, Plus, Sparkles, Radio, ChevronRight } from '@lucide/svelte';
 	import {
 		APIError,
@@ -41,6 +41,11 @@
 	let project = $state<Project>();
 	let liveUrl = $state('');
 	let liveDeployError = $state('');
+	let job = $state<{status: string; message?: string}>();
+	let preview = $state('');
+	let checkingRelease = $state(false);
+	let releaseRevision = $state(0);
+	const deploymentPending = $derived(job?.status === 'queued' || job?.status === 'running');
 	const safeProjectLiveUrl = $derived(safeLiveURL(liveUrl));
 	let discovered = $state<ProjectSummary[]>();
 	const unregistered = $derived(discovered?.filter((item) => !projects.some((project) => project.path === item.path)));
@@ -105,7 +110,7 @@
 	let path = $state('');
 	const directoryPattern = /^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,63}$/.source;
 	let repository = $state('');
-	type Capabilities = Record<Method | 'deploy' | 'domains', boolean> & { workloads?: boolean; ai?: boolean };
+	type Capabilities = Record<Method | 'deploy' | 'domains', boolean> & { workloads?: boolean; ai?: boolean; deploymentJobs?: boolean };
 	let capabilities = $state<Capabilities>();
 	let capabilityError = $state('');
 	let checkingCapabilities = $state(true);
@@ -120,7 +125,7 @@
 	const views = $derived([
 		'overview',
 		'codex',
-		...(deploymentAvailable || workloadAvailable ? ['deployment'] : []),
+		...(project?.runtime === 'static' || workloadAvailable ? ['deployment'] : []),
 		...(workloadAvailable ? ['environment'] : []),
 		'health',
 		...(domainsAvailable ? ['domain'] : []),
@@ -186,11 +191,60 @@
 		void readInventory();
 	}
 
+	$effect(() => {
+		const selected = project;
+		if (!selected || capabilities?.deploymentJobs !== true) return;
+		const signal = new AbortController();
+		function poll() {
+			void readJob(selected!, signal.signal);
+		}
+		untrack(poll);
+		const timer = setInterval(poll, 2500);
+		return () => {
+			signal.abort();
+			clearInterval(timer);
+		};
+	});
+
+	async function readJob(selected: Project, signal?: AbortSignal) {
+		try {
+			const previous = job?.status;
+			const current = await api<{status: string; message?: string}>(
+				'/projects/' + encodeURIComponent(selected.id) + '/deployment/job', 'GET', undefined, signal
+			);
+			if (signal?.aborted || project?.id !== selected.id) return;
+			job = current;
+			if (current.status === 'ready' && previous !== 'ready') {
+				await loadLiveUrl(selected);
+				if (project?.id === selected.id) releaseRevision++;
+			}
+		} catch (cause) {
+			if (!signal?.aborted && project?.id === selected.id && deploymentPending) liveDeployError = errorMessage(cause);
+		}
+	}
+
+	async function queueRelease() {
+		if (!project || checkingRelease) return;
+		checkingRelease = true;
+		liveDeployError = '';
+		try {
+			const selected = project;
+			await api('/projects/' + encodeURIComponent(selected.id) + '/deployment/job', 'POST');
+			if (project?.id === selected.id) job = { status: 'queued' };
+		} catch (cause) {
+			liveDeployError = errorMessage(cause);
+		} finally {
+			checkingRelease = false;
+		}
+	}
+
 	function projectCreated(value: Project) {
 		closeDraft();
 		project = value;
 		liveUrl = value.liveUrl ?? '';
 		liveDeployError = value.deployError ?? '';
+		job = value.deploymentQueued ? { status: 'queued' } : undefined;
+		preview = '';
 		detail = 'overview';
 		void load();
 		void scan();
@@ -263,16 +317,16 @@
 	}
 
 	async function loadLiveUrl(selectedProject: Project) {
-		if (!deploymentAvailable && !workloadAvailable) return;
+		if (selectedProject.runtime !== 'static' && !workloadAvailable) return;
 		try {
-			const status = await api<{ active?: string; url?: string; running?: boolean; port?: number }>(
+			const status = await api<{ active?: string; url?: string; previewUrl?: string; running?: boolean }>(
 				'/projects/' + encodeURIComponent(selectedProject.id) + '/deployment'
 			);
 			if (project?.id !== selectedProject.id) return;
-			if (selectedProject.runtime === 'static' && deploymentAvailable && status.active && status.url) {
-				liveUrl = status.url;
-			} else if (workloadAvailable && status.active && status.running) {
-				liveUrl = status.url || (status.port ? 'http://127.0.0.1:' + status.port + '/' : '');
+			if (status.active) {
+				const pathname = '/api/projects/' + encodeURIComponent(selectedProject.id) + '/deployment/preview/';
+				preview = status.previewUrl === pathname ? pathname : '';
+				liveUrl = status.url ?? '';
 			}
 		} catch {
 			// Live link is optional when not yet deployed.
@@ -285,6 +339,8 @@
 		try {
 			const loaded = await api<Project>('/projects/' + encodeURIComponent(selected.id));
 			project = loaded;
+			job = undefined;
+			preview = '';
 			liveUrl = loaded.liveUrl ?? '';
 			liveDeployError = loaded.deployError ?? '';
 			detail = 'overview';
@@ -311,6 +367,8 @@
 			onclick={() => {
 				if (onleave()) {
 					project = undefined;
+					job = undefined;
+					preview = '';
 					liveUrl = '';
 					liveDeployError = '';
 				}
@@ -347,8 +405,17 @@
 				</Button>
 			{/each}
 		</div>
+		{#if deploymentPending}<p class="inline-notice" role="status">{job?.status === 'queued' ? 'Deployment queued…' : 'Building and verifying the deployment…'}</p>{/if}
+		{#if job?.status === 'failed' || liveDeployError}
+			<div class="inline-error" role="alert">
+				<p>{job?.message || liveDeployError}</p>
+				{#if capabilities?.deploymentJobs}<Button onclick={queueRelease} disabled={checkingRelease}>Retry deployment</Button>{/if}
+			</div>
+		{/if}
+		{#if job?.status === 'ready'}
+			<p class="inline-notice" role="status">Deployment ready.{#if preview && !safeProjectLiveUrl} <a href={preview} target="_blank" rel="noopener noreferrer">Open preview</a>{/if}</p>
+		{/if}
 		{#if detail === 'overview'}
-			{#if liveDeployError}<p class="inline-error" role="alert">Auto-deploy failed: {liveDeployError}</p>{/if}
 			<div class="layout">
 				<section class="card">
 					<h3>Project details</h3>
@@ -391,7 +458,7 @@
 			{#if project.runtime === 'compose'}<p class="support-note">
 					Review the Compose file and setup steps in Files. This stack needs a separate Compose runtime.
 				</p>
-			{:else if !deploymentAvailable && !workloadAvailable}<p class="support-note">
+			{:else if project.runtime !== 'static' && !workloadAvailable}<p class="support-note">
 					Deployment is unavailable for this project on this host.
 				</p>{/if}
 		{:else if detail === 'codex'}
@@ -400,10 +467,11 @@
 					{project}
 					{ai}
 					{onassist}
-					onapplied={(runtime, appliedUrl, appliedDeployError) => {
+					onapplied={(runtime, appliedUrl, appliedDeployError, queued) => {
 						if (project) project = { ...project, runtime };
 						if (appliedUrl !== undefined) liveUrl = appliedUrl;
 						liveDeployError = appliedDeployError ?? '';
+						if (queued) job = { status: 'queued' };
 						void load();
 						void scan();
 					}}
@@ -415,10 +483,10 @@
 			<Terminal initialPath={project.path} />
 		{:else if detail === 'health'}
 			{#key project.id}<Health projectId={project.id} />{/key}
-		{:else if detail === 'deployment' && deploymentAvailable}
-			<Deployment projectId={project.id} />
+		{:else if detail === 'deployment' && project.runtime === 'static'}
+			{#key releaseRevision}<Deployment projectId={project.id} publicHosting={deploymentAvailable} />{/key}
 		{:else if (detail === 'deployment' || detail === 'environment') && workloadAvailable}
-			{#key project.id}<Workload projectId={project.id} environment={detail === 'environment'} />{/key}
+			{#key releaseRevision}<Workload projectId={project.id} environment={detail === 'environment'} queueDeployment={capabilities?.deploymentJobs ? queueRelease : undefined} {deploymentPending} />{/key}
 		{:else if detail === 'domain' && domainsAvailable}
 			{#key project.id}<Domain projectId={project.id} />{/key}
 		{/if}
