@@ -20,7 +20,7 @@ installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main
 
 During setup:
 1. Confirm your sudo password if prompted, then choose a dashboard username and password (12+ bytes, entered twice).
-2. Answer **`y`** when asked to install **Codex CLI** and `bubblewrap` for the built-in AI assistant & RAG builder.
+2. The installer automatically installs and verifies the dedicated rootless Podman deployment worker, networking/storage dependencies, Git and Python 3. Answer **`y`** when asked to install **Codex CLI** and `bubblewrap` for the built-in AI assistant & RAG builder.
 3. Enter your domain (for example `panel.example.com`) for automatic Nginx + Let's Encrypt HTTPS, or press **Enter** for SSH-tunnel access only.
 4. Once `oppsai doctor` reports healthy, open your HTTPS URL (or forward `127.0.0.1:8088` over SSH) and sign in.
 
@@ -289,13 +289,13 @@ sudo oppsai uninstall --yes
 
 ## Clean reinstall an existing managed VPS
 
-The guided installer accepts `--clean-install`. It verifies the installation package before stopping the existing dashboard and agent and archiving the previous configuration, database, workspace, service files, Nginx sites and binaries under `/var/backups/oppsai-clean.*`. Dedicated service accounts, installed host packages and TLS certificates are retained. Existing workloads using the dedicated Podman socket are stopped.
+The guided installer accepts `--clean-install`. It verifies the installation package before stopping the existing dashboard and agent and archiving the previous configuration, database, workspace, service files, Nginx sites and binaries under `/var/backups/oppsai-clean.*`. Dedicated service accounts, installed host packages and TLS certificates are retained. Existing workloads using the dedicated Podman socket are stopped. After the clean installation, the guided installer automatically installs or reconfigures the rootless Podman engine, including its networking, storage and pod dependencies, and verifies the management agent can access it before proceeding to dashboard HTTPS setup.
 
 ```sh
 installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --clean-install
 ```
 
-This initializes a new dashboard administrator and default empty workspace. Keep the backup directory private. The installer uses the published alpha.3 package. Use the source update instructions above for newer development code, including public workload prefix routing. Custom external project directories and volumes remain separate.
+This initializes a new dashboard administrator and default empty workspace. If deployment dependency setup needs to be rerun, execute the same guided installer command with `--workloads-only` instead of `--clean-install`. Project-specific runtime packages are installed during the container image build. Keep the backup directory private. The installer uses the published alpha.3 package. Use the source update instructions above for newer development code, including public workload prefix routing. Custom external project directories and volumes remain separate.
 
 ## Troubleshooting
 

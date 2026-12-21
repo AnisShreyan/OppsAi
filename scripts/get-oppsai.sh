@@ -389,6 +389,52 @@ archive_installation() {
   echo "Previous settings, database, project files, Nginx sites and binaries are archived in $backup."
 }
 
+download_workload_setup() {
+  local output=$1
+  local url=https://raw.githubusercontent.com/AnisShreyan/OppsAi/585f8163d49b43857df02983f2ff2d676bcc38f2/scripts/enable-project-workloads.sh
+  local digest=3bded2ee446b4de73ea6f61acd0d064ba93c0484e90dd32521642b88a36459aa
+  curl --disable -fsSL --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --retry 2 -o "$output" "$url"
+  printf '%s  %s\n' "$digest" "$output" | sha256sum -c -
+  bash -n "$output"
+}
+
+install_workload_setup() (
+  local script=$1 attempt
+  cd /
+  echo 'Installing Podman, rootless networking/storage and project build dependencies...'
+  "${elevate[@]}" bash "$script"
+  "${elevate[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3
+  for attempt in {1..15}; do
+    if "${elevate[@]}" runuser -u oppsai -- /usr/local/bin/oppsai doctor; then break; fi
+    [[ $attempt -lt 15 ]] || exit 1
+    sleep 1
+  done
+  # Use the same protected, read-only capability request as the dashboard.
+  "${elevate[@]}" runuser -u oppsai -- python3 - <<'PYWORKLOAD'
+import json, socket, struct
+with open("/etc/oppsai/config.json") as config_file:
+    config = json.load(config_file)
+request = json.dumps({"op": "workload", "workload": {"action": "capabilities"}}).encode()
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as agent:
+    agent.settimeout(10)
+    agent.connect(config.get("agentSocket") or "/run/oppsai-agent/agent.sock")
+    agent.sendall(struct.pack(">I", len(request)) + request)
+    with agent.makefile("rb") as response:
+        header = response.read(4)
+        if len(header) != 4:
+            raise SystemExit("Deployment capability check returned no response.")
+        size, = struct.unpack(">I", header)
+        if not 0 < size <= 2 * 1024 * 1024:
+            raise SystemExit("Invalid deployment capability response.")
+        reply = json.loads(response.read(size))
+workload = reply.get("workload")
+if reply.get("error") or not isinstance(workload, dict) or workload.get("failure") or "result" not in workload:
+    raise SystemExit("The management agent could not verify the rootless deployment engine. Inspect oppsai-agent logs.")
+PYWORKLOAD
+  echo 'Rootless Podman deployment engine is ready.'
+)
+
 main() {
   local archive=oppsai_0.1.0-alpha.3_linux_test.tar.gz
   local digest=daadf009318e2795f03b65e2a1e8f354f83dbce2f5d171206025dad0ff7044be
@@ -399,8 +445,8 @@ main() {
   unset TAR_OPTIONS
   umask 077
   case "${1:-}" in
-    ''|--verify-only|--codex-only|--update|--project-hosting|--clean-install) ;;
-    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting [HOSTNAME]|--clean-install]' >&2; exit 2 ;;
+    ''|--verify-only|--codex-only|--update|--project-hosting|--clean-install|--workloads-only) ;;
+    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting [HOSTNAME]|--clean-install|--workloads-only]' >&2; exit 2 ;;
   esac
   echo 'OppsAi v0.1.0-alpha.3 | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
@@ -444,6 +490,14 @@ main() {
   work=$(mktemp -d /tmp/oppsai.XXXXXXXXXX)
   trap 'rm -rf -- "$work"' EXIT
   cd "$work"
+  # Fetch and verify the runtime bootstrap before touching an existing install.
+  if [[ ${1:-} != --verify-only ]]; then
+    download_workload_setup "$work/enable-project-workloads.sh"
+  fi
+  if [[ ${1:-} == --workloads-only ]]; then
+    install_workload_setup "$work/enable-project-workloads.sh"
+    return
+  fi
   echo "[1/3] Downloading the GitHub release for Linux $arch (35 MiB)..."
   curl --disable -fSL --progress-bar --proto '=https' --proto-redir '=https' \
     --connect-timeout 15 --retry 2 -o "$archive" "$url/$archive"
@@ -460,6 +514,7 @@ main() {
   echo 'Choose a dashboard username and a password of at least 12 bytes. Password input is hidden.'
   local domain
   "${elevate[@]}" env OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh
+  install_workload_setup "$work/enable-project-workloads.sh"
   read -rp 'Install Codex CLI and bubblewrap for the optional assistant? [y/N] ' answer
   if [[ ${answer,,} == y || ${answer,,} == yes ]]; then
     "${elevate[@]}" bash -c "$codex_setup" || echo 'Codex setup failed. Retry with --codex-only.' >&2
