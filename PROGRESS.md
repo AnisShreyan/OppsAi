@@ -529,3 +529,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 ### Preserve existing project listener
 
 - Corrected guided public hosting to retain the configured IPv4/IPv6 loopback address and port and use its canonical form in the Nginx upstream. Rejects non-loopback addresses and ports conflicting with other listeners. Tested the config transformation with custom IPv4 and IPv6 listeners, default listener, invalid public address and dashboard collision. `bash -n scripts/get-oppsai.sh` and `git diff --check` passed. Live DNS and certificate issuance pending.
+
+### Automatic projects hostname
+
+- Guided fresh installation and standalone project-hosting mode derive a projects subdomain from the configured dashboard HTTPS origin and retain an existing public projects hostname. A DNS resolution check gives the exact hostname to configure before attempting certificate issuance.
+- `bash -n scripts/get-oppsai.sh`, `git diff --check` and extracted Python helper tests passed for apex domain, nested dashboard domain, existing project host, private HTTP and public IP origins. Live DNS and certificate issuance depend on the VPS DNS configuration.

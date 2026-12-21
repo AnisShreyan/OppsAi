@@ -100,13 +100,44 @@ PY
   echo "Open https://$domain/ and sign in with your dashboard account."
 }
 
+detect_project_domain() {
+  python3 - "$1" <<'PYDOMAIN'
+import ipaddress, json, sys
+from urllib.parse import urlsplit
+with open(sys.argv[1]) as file:
+    config = json.load(file)
+dashboard = urlsplit(config.get("origin", ""))
+existing = urlsplit(config.get("staticOrigin", ""))
+def public_https(origin):
+    if origin.scheme != "https" or not origin.hostname or origin.port not in (None, 443):
+        return False
+    try:
+        ipaddress.ip_address(origin.hostname)
+        return False
+    except ValueError:
+        return "." in origin.hostname
+if not public_https(dashboard):
+    sys.exit("Configure a dashboard HTTPS hostname first or specify --project-hosting HOSTNAME.")
+if public_https(existing) and existing.hostname != dashboard.hostname:
+    print(existing.hostname)
+else:
+    print("projects." + dashboard.hostname)
+PYDOMAIN
+}
+
 configure_project_hosting() {
   set -euo pipefail
   cd /
-  local domain=$1 config=/etc/oppsai/config.json
+  local domain=${1:-} config=/etc/oppsai/config.json
   local site=/etc/nginx/conf.d/oppsai-projects.conf backup listener
-  valid_domain "$domain" || { echo 'Enter a valid projects hostname.' >&2; return 1; }
   [[ -f $config && ! -L $config && ! -L $site ]] || return 1
+  if [[ -z $domain ]]; then domain=$(detect_project_domain "$config"); fi
+  echo "Projects hostname: $domain"
+  valid_domain "$domain" || { echo 'Enter a valid projects hostname.' >&2; return 1; }
+  if ! getent ahosts "$domain" >/dev/null; then
+    echo "Add a DNS A/AAAA record for $domain pointing to this VPS, or a CNAME to the dashboard hostname. Then rerun --project-hosting." >&2
+    return 1
+  fi
   umask 077
   backup=$(mktemp -d /var/backups/oppsai-projects.XXXXXXXX)
   cp -p "$config" "$backup/original"
@@ -314,7 +345,7 @@ main() {
   umask 077
   case "${1:-}" in
     ''|--verify-only|--codex-only|--update|--project-hosting) ;;
-    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting HOSTNAME]' >&2; exit 2 ;;
+    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting [HOSTNAME]]' >&2; exit 2 ;;
   esac
   echo 'OppsAi v0.1.0-alpha.2 | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
@@ -338,8 +369,8 @@ main() {
   done
   local codex_setup answer
   if [[ ${1:-} == --project-hosting ]]; then
-    [[ $# == 2 ]] || { echo 'Specify the projects DNS hostname.' >&2; return 1; }
-    "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site configure_project_hosting); configure_project_hosting \"\$1\"" oppsai "$2"
+    [[ $# -le 2 ]] || { echo 'Usage: --project-hosting [HOSTNAME]' >&2; return 1; }
+    "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site detect_project_domain configure_project_hosting); configure_project_hosting \"\$1\"" oppsai "${2:-}"
     return
   fi
   if [[ ${1:-} == --update ]]; then
@@ -379,10 +410,8 @@ main() {
     [[ -z $domain ]] && break
     if valid_domain "$domain"; then
       "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site configure_nginx); configure_nginx \"\$1\"" oppsai "$domain"
-      read -rp 'Projects DNS hostname (separate from dashboard, Enter to skip): ' domain
-      if [[ -n $domain ]]; then
-        "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site configure_project_hosting); configure_project_hosting \"\$1\"" oppsai "${domain,,}"
-      fi
+      echo 'Configuring the projects subdomain from the dashboard hostname.'
+      "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site detect_project_domain configure_project_hosting); configure_project_hosting" || echo 'Project hosting is pending. Add the indicated DNS record and rerun --project-hosting.' >&2
       return
     fi
     echo 'Enter a DNS hostname without a scheme, port or path.'

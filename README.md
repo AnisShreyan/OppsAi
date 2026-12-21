@@ -34,12 +34,12 @@ installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/54b1
 
 ## Publish project links through Nginx
 
-On current source builds, the project listener serves verified static sites and running workloads at `https://projects.example.com/p/PROJECT_ID/`. Point a separate projects DNS hostname to the VPS, with ports 80 and 443 reachable. The guided installer asks for that name after configuring dashboard HTTPS.
+On current source builds, the project listener serves verified static sites and running workloads at `https://projects.example.com/p/PROJECT_ID/`. Point a separate projects DNS hostname to the VPS, with ports 80 and 443 reachable. The guided installer derives `projects.<dashboard-hostname>` automatically after configuring dashboard HTTPS, or reuses the configured public project hostname. For example, dashboard `panel.example.com` uses `projects.panel.example.com`. Create the corresponding DNS record at your DNS provider or use an existing wildcard record.
 
-For an existing VPS running the current source build, enable the project hostname with the guided installer option `--project-hosting projects.example.com`. Replace the example hostname with your actual DNS name.
+For an existing VPS running the current source build, enable automatic project hostname detection with `--project-hosting`. To select a different existing DNS hostname, append it as an optional argument.
 
 ```bash
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --project-hosting projects.example.com
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --project-hosting
 ```
 
 This creates the dedicated Nginx site, requests its certificate, updates only the project hosting settings and retains a configuration backup in `/var/backups/oppsai-projects.*`. The dashboard and project origins must differ. Keep workload ports private. Apps using the shared prefix must use relative URLs or honor `X-Forwarded-Prefix`.
