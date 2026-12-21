@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Sparkles } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { APIError, api, errorMessage, formatDate } from '../api';
 	import Button from './ui/button.svelte';
@@ -13,7 +14,7 @@
 		checkedAt?: string;
 	};
 
-	let { projectId }: { projectId: number | string } = $props();
+	let { projectId, onfix }: { projectId: number | string; onfix: (symptom: string) => void } = $props();
 	const endpoint = $derived('/projects/' + encodeURIComponent(projectId) + '/health');
 	let health = $state<Health>();
 	let port = $state<number | undefined>();
@@ -79,6 +80,9 @@
 			<div><dt>Status</dt><dd>{labels[health.status]}{health.httpStatus ? ' · HTTP ' + health.httpStatus : ''}</dd></div>
 			{#if health.checkedAt}<div><dt>Last checked</dt><dd>{formatDate(health.checkedAt)}</dd></div>{/if}
 		</dl>
+		{#if health.status === 'down'}
+			<Button onclick={() => onfix('The project HTTP health check failed' + (health?.httpStatus ? ' with HTTP ' + health.httpStatus : ''))}><Sparkles size={16} />Fix with AI</Button>
+		{/if}
 		<form class="form" onsubmit={(event) => { event.preventDefault(); void save(); }}>
 			<label>Local port <input type="number" bind:value={port} min="1024" max="65535" required /></label>
 			<label>HTTP path <input bind:value={path} maxlength="240" required /></label>

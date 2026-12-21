@@ -21,11 +21,13 @@
 
 	let {
 		project,
+		initialPrompt = '',
 		ai,
 		onassist,
 		onapplied
 	}: {
 		project: Project;
+		initialPrompt?: string;
 		ai?: AIStatus;
 		onassist: (prompt: string) => void;
 		onapplied: (runtime: string, liveUrl?: string, deployError?: string, deploymentQueued?: boolean) => void;
@@ -42,7 +44,7 @@
 	let selectedModel = $state('');
 	let selectedEffort = $state('');
 
-	let prompt = $state('');
+	let prompt = $state(untrack(() => initialPrompt));
 	const searchQuery = $derived(ragQuery.trim() || prompt.trim());
 	const searchTooLong = $derived(new TextEncoder().encode(searchQuery).length > 512);
 	const overrideTooLong = $derived(!!ragQuery.trim() && searchTooLong);

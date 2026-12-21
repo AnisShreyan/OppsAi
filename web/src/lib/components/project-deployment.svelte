@@ -6,7 +6,7 @@
 	import Dialog from './ui/dialog.svelte';
 	import State from './state.svelte';
 
-	let { projectId, publicHosting, onrelease }: { projectId: string | number; publicHosting: boolean; onrelease?: () => void } = $props();
+	let { projectId, publicHosting, onrelease, onfix }: { projectId: string | number; publicHosting: boolean; onfix: (symptom: string) => void; onrelease?: () => void } = $props();
 	type Deployment = { active?: string; previous?: string; url?: string; previewUrl?: string };
 	type Action = 'deploy' | 'rollback';
 	let deployment = $state<Deployment>();
@@ -14,6 +14,7 @@
 	let busy = $state<Action>();
 	let confirming = $state<Action>();
 	let error = $state('');
+	let failedAction = $state<Action>();
 	let notice = $state('');
 	let originHost = $state('');
 	let originHostname = $state('');
@@ -63,6 +64,7 @@
 		if (busy || loading || !deployment || action !== confirming || (action === 'rollback' && !deployment.previous)) return;
 		busy = action;
 		error = '';
+		failedAction = undefined;
 		notice = '';
 		confirming = undefined;
 		try {
@@ -74,12 +76,15 @@
 				: 'Previous snapshot restored.';
 		} catch (cause) {
 			error = errorMessage(cause);
+			failedAction = action;
 			deployment = undefined;
 		} finally {
 			busy = undefined;
 		}
 	}
 </script>
+
+{#if error && failedAction}<Button onclick={() => onfix('The static snapshot operation failed (' + failedAction + ')')}>Fix with AI</Button>{/if}
 
 {#if !publicHosting}
 	<p class="support-note">Snapshots are available as signed-in previews with scripts disabled. Enable HTTPS project hosting on the VPS to publish a live URL. <a href="https://github.com/AnisShreyan/OppsAi/blob/main/docs/install.md#publish-static-projects-through-an-existing-https-proxy" target="_blank" rel="noopener noreferrer">Static hosting setup</a></p>

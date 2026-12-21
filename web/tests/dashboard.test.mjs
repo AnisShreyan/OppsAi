@@ -557,7 +557,7 @@ test('routes a project brief to review without submitting a chat or creating fil
 	assert.equal(requests.some(req => req.key.startsWith('POST ')), false);
 });
 
-test('limits Fix with AI to a matching managed unit, handles observe-only and expired plans', async (t) => {
+test('limits managed AI recovery to a matching unit, handles observe-only and expired plans', async (t) => {
 	const unit = {kind:'systemd', name:'example.service', status:'failed', manageable:true};
 	const other = {...unit, name:'other.service', manageable:false};
 	let attempts = 0;
@@ -570,17 +570,17 @@ test('limits Fix with AI to a matching managed unit, handles observe-only and ex
 			...(++attempts===1 ? {action:'observe'} : {action:'restart',id:'expired',expiresAt:new Date(Date.now()-5000).toISOString()})})
 	});
 	await page.goto(origin+'/#processes');
-	await button(page,'Fix with AI').click();
+	await button(page.getByRole('row').filter({ hasText: unit.name }), 'Fix with AI').click();
 	await visible(page.getByText('Recommended action is to observe the service.'));
 	assert.equal(await button(page,'Approve restart').count(),0);
 	await button(page,'Close').click();
-	await button(page,'Fix with AI').click();
+	await button(page.getByRole('row').filter({ hasText: unit.name }), 'Fix with AI').click();
 	await visible(page.getByText('This restart plan has expired.'));
 	assert.equal(await button(page,'Approve restart').count(),0);
 	await button(page,'Cancel').click();
 	await page.getByLabel('Search processes').fill('7777');
 	assert.equal(await page.getByRole('row').count(),2);
-	assert.equal(await button(page,'Fix with AI').count(),0);
+	assert.equal(await button(page,'Fix with AI').count(),1);
 	const posts = requests.filter(req => req.key.startsWith('POST '));
 	assert.equal(posts.length,2);
 	for (const req of posts) {
@@ -781,4 +781,32 @@ test('queued Podman deployment publishes a main-domain link without reopening th
 	state = 'ready';
 	await visible(page.getByRole('link', { name: 'Open live site' }));
 	assert.equal(await page.getByRole('link', { name: 'Open live site' }).getAttribute('href'), liveURL);
+});
+
+test('Fix with AI opens a project repair draft without applying changes', async (t) => {
+	const project = { id: 'crashed', name: 'Crashed API', path: 'crashed', runtime: 'node', createdAt: stamp };
+	const { page, requests } = await dashboard(t, {
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/crashed': () => json(project),
+		'GET /api/projects/crashed/deployment': () => json({ active: 'release', running: false, verified: false }),
+		'GET /api/projects/capabilities': () => json({ ai: true, workloads: true }),
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' }),
+		'GET /api/ai/models': () => json([])
+	});
+	await page.goto(origin + '/#projects');
+	await button(page, project.name).click();
+	await button(page, 'Fix with AI').click();
+	assert.match(await page.getByRole('textbox', { name: 'What should Codex build or modify?' }).inputValue(), /active deployment is stopped/);
+	assert.equal(requests.some(({ key }) => key.startsWith('POST ')), false);
+});
+
+test('Fix with AI drafts advisory help for a crashed service without an incident', async (t) => {
+	const { page, requests } = await dashboard(t, {
+		'GET /api/services': () => json([{ name: 'crashed.service', status: 'failed', kind: 'systemd', manageable: false }]),
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' })
+	});
+	await page.goto(origin + '/#processes');
+	await button(page, 'Fix with AI').click();
+	assert.match(await page.getByRole('textbox', { name: 'Message to assistant' }).inputValue(), /crashed\.service.*failed/);
+	assert.equal(requests.some(({ key }) => key.startsWith('POST ')), false);
 });

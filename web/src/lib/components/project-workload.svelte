@@ -8,12 +8,12 @@
 	type Release = { active: string; previous: string; running: boolean; verified: boolean; port?: number; url?: string };
 	type Action = 'deploy' | 'rollback' | 'start' | 'stop' | 'restart';
 
-	let { environment, projectId, queueDeployment, deploymentPending = false, onrelease }: {
+	let { environment, projectId, queueDeployment, deploymentPending = false, onrelease, onfix }: {
 		environment: boolean;
 		projectId: string | number;
 		queueDeployment?: () => Promise<void>;
 		deploymentPending?: boolean;
-		onrelease?: () => void;
+		onfix: (symptom: string) => void; onrelease?: () => void;
 	} = $props();
 	const root = $derived('/projects/' + encodeURIComponent(projectId));
 	const endpoint = $derived(root + '/deployment');
@@ -49,6 +49,7 @@
 	let cancelRequested = $state(false);
 	let message = $state('');
 	let error = $state('');
+	let failedAction = $state<Action>();
 
 	$effect(() => {
 		const path = root;
@@ -130,11 +131,13 @@
 		cancelRequested = false;
 		message = '';
 		error = '';
+		failedAction = undefined;
 		try {
 			release = await api<Release>(endpoint, 'POST', { action });
 			onrelease?.();
 		} catch (cause) {
 			error = errorMessage(cause);
+			failedAction = action;
 			release = await api<Release>(endpoint).catch(() => release);
 			onrelease?.();
 		} finally {
@@ -159,6 +162,8 @@
 		}
 	}
 </script>
+
+{#if error && failedAction}<Button onclick={() => onfix('The workload operation failed (' + failedAction + ')')}>Fix with AI</Button>{/if}
 
 {#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 {#if message}<p class="inline-notice" role="status">{message}</p>{/if}

@@ -557,3 +557,15 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - The frontend rejected every HTTPS URL on the dashboard hostname even after alpha.3 enabled sandboxed shared hosting. The link validator now accepts only the exact current project path on the dashboard host, while preserving existing separate-host behavior. Manual deployment actions refresh the project header and the queue refreshes URLs when ready. Workload links require a running, verified release on an eligible backend port. Codex changes are guided to use relative browser and API URLs.
 - Added browser regression cases for same-domain static deployment, queued Podman completion, and rejection of dashboard API and other-project paths. npm ci/check/build, browser tests, go test -tags frontend ./... and go vet -tags frontend ./... passed locally. Alpha.4 workflow verifies data-preserving upgrades and opens the existing published static snapshot over the same Nginx HTTPS origin.
 - Published alpha.4 after workflow 50788484507 passed both native AMD64 and ARM64 upgrades, preserved database/config/workspace, and verified the existing static snapshot returned the expected HTML over HTTPS with its exact dashboard-domain deployment URL. Public archive SHA-256 5acaa1685c9113bad54c7523751d75810ea2e1ec5f3f3e35f583d9f69b0a3f66 and downloaded updater SHA-256 5a24f4039d99ab37181d68712c0e6b4f37cb56f272cd3ca363a3cc1589d58b33. Guided installer updated to those pinned assets.
+
+### AI repair entry points
+
+- Failed deployment jobs, failed deployment operations, stopped or unverified releases, failed project workloads, and failed HTTP health checks can open a prefilled project Codex repair request. Changes use the existing proposal and approval flow.
+- Service rows with issues offer AI diagnosis. Eligible incident recovery uses the existing typed approval and verification flow. Other services open an advisory request in the assistant.
+- `git diff --check` passed. No application tests or live VPS recovery were run.
+
+### Fix with AI release candidate v0.1.0-alpha.5
+
+- `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. Browser tests use mocked provider and service responses.
+- The alpha.5 workflow gates publication on the browser and Go checks and disposable Linux AMD64/ARM64 upgrades, including preservation of SQLite, configuration, and the project workspace through alpha.4 to alpha.5. This workflow has not run yet.
+- GitHub HTTPS push has no credentials available and GitHub SSH rejected the agent's key.

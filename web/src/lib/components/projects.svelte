@@ -23,6 +23,7 @@
 	import Health from './project-health.svelte';
 	import ProjectCodex from './project-codex.svelte';
 	import ProjectDraft from './project-draft.svelte';
+	import { issue } from '../processes';
 
 	let {
 		brief = $bindable(),
@@ -41,6 +42,16 @@
 	let project = $state<Project>();
 	let liveUrl = $state('');
 	let liveDeployError = $state('');
+	let releaseIssue = $state('');
+	let repairPrompt = $state('');
+
+	function fixProject(symptom: string) {
+		if (!onleave()) return;
+		repairPrompt = 'Diagnose this existing project and propose the smallest code or configuration change to restore it. ' +
+			'Observed symptom: ' + symptom + '. Inspect the project files and explain how to verify recovery. ' +
+			'Ask for redacted logs if more evidence is needed. Preserve existing data and settings.';
+		detail = 'codex';
+	}
 	let job = $state<{status: string; message?: string}>();
 	let preview = $state('');
 	let checkingRelease = $state(false);
@@ -241,6 +252,8 @@
 	function projectCreated(value: Project) {
 		closeDraft();
 		project = value;
+		repairPrompt = '';
+		releaseIssue = '';
 		liveUrl = value.liveUrl ?? '';
 		liveDeployError = value.deployError ?? '';
 		job = value.deploymentQueued ? { status: 'queued' } : undefined;
@@ -319,10 +332,13 @@
 	async function loadLiveUrl(selectedProject: Project) {
 		if (selectedProject.runtime === 'compose') return;
 		try {
-			const status = await api<{ active?: string; url?: string; previewUrl?: string; running?: boolean }>(
+			const status = await api<{ active?: string; url?: string; previewUrl?: string; running?: boolean; verified?: boolean }>(
 				'/projects/' + encodeURIComponent(selectedProject.id) + '/deployment'
 			);
 			if (project?.id !== selectedProject.id) return;
+			releaseIssue = status.active && status.running === false
+				? 'The active deployment is stopped'
+				: status.active && status.verified === false ? 'The active deployment failed verification' : '';
 			if (status.active && status.running !== false) {
 				const pathname = '/api/projects/' + encodeURIComponent(selectedProject.id) + '/deployment/preview/';
 				preview = status.previewUrl === pathname ? pathname : '';
@@ -342,6 +358,8 @@
 		try {
 			const loaded = await api<Project>('/projects/' + encodeURIComponent(selected.id));
 			project = loaded;
+			repairPrompt = '';
+			releaseIssue = '';
 			job = undefined;
 			preview = '';
 			liveUrl = loaded.liveUrl ?? '';
@@ -400,7 +418,7 @@
 					onclick={() => {
 						if (detail !== view && onleave()) {
 							detail = view;
-							if (view === 'overview' && project) void loadLiveUrl(project);
+							if (project && (view === 'overview' || view === 'deployment')) void loadLiveUrl(project);
 						}
 					}}
 				>
@@ -409,9 +427,10 @@
 			{/each}
 		</div>
 		{#if deploymentPending}<p class="inline-notice" role="status">{job?.status === 'queued' ? 'Deployment queued…' : 'Building and verifying the deployment…'}</p>{/if}
-		{#if job?.status === 'failed' || liveDeployError}
+		{#if job?.status === 'failed' || liveDeployError || releaseIssue}
 			<div class="inline-error" role="alert">
-				<p>{job?.message || liveDeployError}</p>
+				<p>{(job?.status === 'failed' && job.message) || liveDeployError || releaseIssue || 'Deployment failed.'}</p>
+				{#if detail !== 'codex'}<Button onclick={() => fixProject(releaseIssue || 'The deployment failed')}><Sparkles size={16} />Fix with AI</Button>{/if}
 				{#if capabilities?.deploymentJobs}<Button onclick={queueRelease} disabled={checkingRelease}>Retry deployment</Button>{/if}
 			</div>
 		{/if}
@@ -453,7 +472,9 @@
 					{:else if readingInventory}<p>Checking workloads…</p>
 					{:else}
 						{#each inventory.filter((s) => s.projectPath === project?.path) as item}
-							<div class="item">{item.name}<small>{item.status} · {item.ports?.join(', ') || item.kind}</small></div>
+							<div class="item">{item.name}<small>{item.status} · {item.ports?.join(', ') || item.kind}</small>
+								{#if issue(item)}<Button onclick={() => fixProject('A project workload is ' + item.status)}><Sparkles size={16} />Fix with AI</Button>{/if}
+							</div>
 						{:else}<p>No active workloads detected in this directory.</p>{/each}
 					{/if}
 				</section>
@@ -468,6 +489,7 @@
 			{#key project.id}
 				<ProjectCodex
 					{project}
+					initialPrompt={repairPrompt}
 					{ai}
 					{onassist}
 					onapplied={(runtime, appliedUrl, appliedDeployError, queued) => {
@@ -485,11 +507,11 @@
 		{:else if detail === 'terminal'}
 			<Terminal initialPath={project.path} />
 		{:else if detail === 'health'}
-			{#key project.id}<Health projectId={project.id} />{/key}
+			{#key project.id}<Health projectId={project.id} onfix={fixProject} />{/key}
 		{:else if detail === 'deployment' && project.runtime === 'static'}
-			{#key releaseRevision}<Deployment projectId={project.id} publicHosting={deploymentAvailable} onrelease={() => project && loadLiveUrl(project)} />{/key}
+			{#key releaseRevision}<Deployment onfix={fixProject} projectId={project.id} publicHosting={deploymentAvailable} onrelease={() => project && loadLiveUrl(project)} />{/key}
 		{:else if (detail === 'deployment' || detail === 'environment') && workloadAvailable}
-			{#key releaseRevision}<Workload projectId={project.id} environment={detail === 'environment'} queueDeployment={capabilities?.deploymentJobs ? queueRelease : undefined} {deploymentPending} onrelease={() => project && loadLiveUrl(project)} />{/key}
+			{#key releaseRevision}<Workload onfix={fixProject} projectId={project.id} environment={detail === 'environment'} queueDeployment={capabilities?.deploymentJobs ? queueRelease : undefined} {deploymentPending} onrelease={() => project && loadLiveUrl(project)} />{/key}
 		{:else if detail === 'domain' && domainsAvailable}
 			{#key project.id}<Domain projectId={project.id} />{/key}
 		{/if}

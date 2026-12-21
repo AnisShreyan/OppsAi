@@ -203,13 +203,17 @@
 							</td>
 							{#if !issuesOnly}<td>{service.pid || '—'}</td><td class="ports">{service.ports?.join(', ') || '—'}</td>{/if}
 							<td>
-								{#if target && aiConnected}
-									<Button class="fix" onclick={() => (reviewing = target)}><Sparkles size={16} />Fix with AI</Button>
-								{:else}
-									<Button variant="ghost" aria-label={'Inspect ' + service.name} onclick={() => select(service, 'details')}>
-										<Ellipsis size={16} />
-									</Button>
+								{#if issue(service)}
+									<Button class="fix" onclick={() => {
+										if (target && aiConnected) reviewing = target;
+										else onassist('Diagnose and suggest a repair for ' + service.kind + ' ' + service.name +
+											'. Current status: ' + service.status + '. Use read-only evidence and explain how to verify recovery. ' +
+											'Ask for redacted logs if needed. Do not execute recovery actions.');
+									}}><Sparkles size={16} />Fix with AI</Button>
 								{/if}
+								<Button variant="ghost" aria-label={'Inspect ' + service.name} onclick={() => select(service, 'details')}>
+									<Ellipsis size={16} />
+								</Button>
 							</td>
 						</tr>
 					{/each}
