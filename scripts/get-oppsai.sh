@@ -264,10 +264,10 @@ apply_shared_update() {
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
   local updater digest
   updater=$(curl --disable -fsSL --proto '=https' --proto-redir '=https' \
-    https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.3/update-alpha.sh)
+    https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.4/update-alpha.sh)
   # Check the downloaded file before evaluating it. Command substitution strips
   # trailing newlines, so restore the release script's final newline here.
-  digest=a103bddace82ca57cdf1f8055c90c4e35dd5e09d79bf8e738f161395921d33d9
+  digest=5a24f4039d99ab37181d68712c0e6b4f37cb56f272cd3ca363a3cc1589d58b33
   printf '%s\n' "$updater" | sha256sum | awk -v expected="$digest" '$1 == expected { ok=1 } END { exit !ok }'
   bash -c "$updater" oppsai
 }
@@ -436,9 +436,9 @@ PYWORKLOAD
 )
 
 main() {
-  local archive=oppsai_0.1.0-alpha.3_linux_test.tar.gz
-  local digest=daadf009318e2795f03b65e2a1e8f354f83dbce2f5d171206025dad0ff7044be
-  local url=https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.3
+  local archive=oppsai_0.1.0-alpha.4_linux_test.tar.gz
+  local digest=5acaa1685c9113bad54c7523751d75810ea2e1ec5f3f3e35f583d9f69b0a3f66
+  local url=https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.4
   local arch tool
   local -a elevate=()
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -448,7 +448,7 @@ main() {
     ''|--verify-only|--codex-only|--update|--project-hosting|--clean-install|--workloads-only) ;;
     *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting [HOSTNAME]|--clean-install|--workloads-only]' >&2; exit 2 ;;
   esac
-  echo 'OppsAi v0.1.0-alpha.3 | Disposable test VPS only'
+  echo 'OppsAi v0.1.0-alpha.4 | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
   . /etc/os-release
   case "$ID:${VERSION_ID:-}" in
@@ -505,7 +505,7 @@ main() {
   printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
   tar -xzf "$archive" --strip-components=1
   openssl dgst -sha256 -verify test.pub -signature install.sh.sig install.sh
-  OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.3 "linux_$arch"
+  OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.4 "linux_$arch"
   if [[ ${1:-} == --verify-only ]]; then echo 'Verification complete. Nothing installed.'; return; fi
   if [[ ${1:-} == --clean-install ]]; then
     "${elevate[@]}" bash -c "$(declare -f archive_installation); archive_installation"

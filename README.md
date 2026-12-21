@@ -66,7 +66,7 @@ Your configuration (`/etc/oppsai`), SQLite database (`/var/lib/oppsai`), Codex s
 updater=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$updater" oppsai --update
 ```
 
-The guided updater verifies and applies alpha.3 in place when needed using the existing backup and health-check flow. When Codex is installed, it loads the distribution's Bubblewrap AppArmor profile on hosts that restrict unprivileged user namespaces, checks Bubblewrap as the OppsAi account and restarts the dashboard. On an existing alpha.3 install this repairs sandbox setup without reinstalling OppsAi.
+The guided updater verifies and applies alpha.4 in place when needed using the existing backup and health-check flow. When Codex is installed, it loads the distribution's Bubblewrap AppArmor profile on hosts that restrict unprivileged user namespaces, checks Bubblewrap as the OppsAi account and restarts the dashboard. On an existing alpha.4 install this repairs sandbox setup without reinstalling OppsAi.
 
 ### Option A: Update directly from Git (`main`) on the VPS
 
@@ -295,7 +295,7 @@ The guided installer accepts `--clean-install`. It verifies the installation pac
 installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --clean-install
 ```
 
-This initializes a new dashboard administrator and default empty workspace. If deployment dependency setup needs to be rerun, execute the same guided installer command with `--workloads-only` instead of `--clean-install`. Project-specific runtime packages are installed during the container image build. Keep the backup directory private. The installer uses the published alpha.3 package. Use the source update instructions above for newer development code, including public workload prefix routing. Custom external project directories and volumes remain separate.
+This initializes a new dashboard administrator and default empty workspace. If deployment dependency setup needs to be rerun, execute the same guided installer command with `--workloads-only` instead of `--clean-install`. Project-specific runtime packages are installed during the container image build. Keep the backup directory private. The installer uses the published alpha.4 package. Use the source update instructions above for newer development code, including public workload prefix routing. Custom external project directories and volumes remain separate.
 
 ## Troubleshooting
 
