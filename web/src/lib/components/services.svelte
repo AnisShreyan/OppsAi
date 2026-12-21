@@ -5,6 +5,7 @@
 	import State from './state.svelte';
 	import Button from './ui/button.svelte';
 	import ProcessDetail from './process-detail.svelte';
+	import PodmanWorkerRepair from './podman-worker-repair.svelte';
 
 	import { processes, running, issue, processKeyFor } from '../processes';
 
@@ -94,6 +95,7 @@
 	{/if}
 {:else}
 {#if workbench}
+	<PodmanWorkerRepair />
 	<section class="card">
 		<h3>Investigate and repair process issues</h3>
 		<p class="muted">Select an issue to inspect its status and available logs. For a failed managed service, choose a Codex model and reasoning effort, generate a plan from current service evidence, then approve and verify any restart.</p>

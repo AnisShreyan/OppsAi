@@ -642,3 +642,13 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - Frontend check and build, the 26-test browser suite, the focused catalog browser test, Go tests and vet passed. Catalog HTTP tests run fixture executables and cover approval, session binding, replay prevention, and both cleared and persistent faults. The browser test uses mocked API responses.
 - Updater Bash syntax, upgrade fixture Python syntax and `git diff --check` passed. The release workflow checks upgrades from alpha.11 on AMD64 and ARM64 before publication. The GitHub push is blocked by missing HTTPS credentials.
+
+### Guided Podman worker repair
+
+- Added a session-bound approval for repairing the guided rootless Podman API worker. The agent uses its existing unprivileged worker identity, fixed systemd user service and actual rootless Podman API probe. The process repair page and relevant service detail pages expose the command and verification arguments.
+- Ran gofmt and git diff --check. Application tests and live worker recovery were not run.
+
+### Alpha.13 release candidate
+
+- Frontend check and build, the 27-test browser suite, the focused Podman approval browser test, Go tests and vet passed. The approval tests use a simulated worker to verify command preview, session binding, replay protection and the failure response when the worker does not verify.
+- Bash syntax, Python AST parsing and `git diff --check` passed. The release workflow checks in-place upgrades from alpha.12 on both Linux architectures. A live Podman repair was not performed. GitHub HTTPS credentials are unavailable.

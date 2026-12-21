@@ -136,3 +136,7 @@ The dashboard loads an optional root-owned JSON array from `/etc/oppsai/repair-c
 The first entry for the managed service whose literal marker appears in the retrieved journal excerpt is offered during AI diagnosis. Both commands run as the dashboard service account with fixed arguments. Use administrator-controlled executables that can operate with that account's existing permissions. Keep commands and arguments free of secrets because the dashboard displays them.
 
 The verification command must return exit code 1 when it detects the original fault, 0 when the fault is absent, and any other exit code when the check itself cannot complete. After approval, OppsAi requires exit code 1 before running the repair. It then requires exit code 0 and a stable active service before reporting success. The approval binds to the catalog entry and expires in the same way as a restart approval.
+
+### Guided rootless Podman worker repair
+
+`POST /api/recovery/podman-worker` probes the configured rootless worker, returning either a healthy result or a session-bound approval with the exact repair and probe arguments. `POST /api/recovery/podman-worker/{planId}/approve` accepts `{"confirmed":true}`. The agent rechecks the worker and restarts its fixed systemd user service only if the probe still fails. It checks that the Podman socket and user bus belong to the worker and that the remote API reports rootless operation before reporting verified recovery. This operation supports the guided worker configuration and requires its user bus to be reachable.

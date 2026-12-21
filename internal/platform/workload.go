@@ -60,7 +60,7 @@ type WorkloadRequest struct {
 }
 
 func (r WorkloadRequest) Valid() bool {
-	if r.Action == "capabilities" || r.Action == "inventory" {
+	if r.Action == "capabilities" || r.Action == "inventory" || r.Action == "worker-repair-check" || r.Action == "worker-repair" {
 		return r.ID == "" && r.Folder == "" && r.Config == nil && len(r.Environment) == 0
 	}
 	if !workloadID.MatchString(r.ID) {

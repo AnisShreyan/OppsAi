@@ -158,6 +158,32 @@ func RunWorkload(ctx context.Context, workspace, root, socket, buildBus string, 
 		return platform.WorkloadResult{}, platform.ErrWorkloadInvalid
 	}
 	engine := workloadEngine{workspace: workspace, root: root, socket: socket, buildBus: buildBus}
+	if request.Action == "worker-repair-check" || request.Action == "worker-repair" {
+		if root != "/var/lib/oppsai-deploy" || socket != "/run/oppsai-deploy-engine/podman.sock" ||
+			buildBus != "/run/oppsai-agent/build-bus" || !ownedWorkloadSocket(buildBus) {
+			return platform.WorkloadResult{}, platform.ErrWorkloadInvalid
+		}
+		if info, err := os.Lstat(root); err != nil || !info.IsDir() || !privateDirectory(info) {
+			return platform.WorkloadResult{}, platform.ErrWorkloadInvalid
+		}
+		healthy := engine.available(ctx)
+		if request.Action == "worker-repair-check" || healthy {
+			return platform.WorkloadResult{Verified: healthy}, nil
+		}
+		if _, err := engine.command(ctx, "/usr/bin/systemctl", "--user", "restart", "oppsai-podman.service"); err != nil {
+			return platform.WorkloadResult{}, err
+		}
+		for attempt := 0; attempt < 4 && ctx.Err() == nil; attempt++ {
+			if engine.available(ctx) {
+				return platform.WorkloadResult{Verified: true}, nil
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+		}
+		return platform.WorkloadResult{}, nil
+	}
 	if info, err := os.Lstat(root); err != nil || !info.IsDir() || !privateDirectory(info) || !engine.available(ctx) {
 		return platform.WorkloadResult{}, os.ErrNotExist
 	}

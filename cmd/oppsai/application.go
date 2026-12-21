@@ -96,6 +96,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	projectHandler.AIConnected = provider.Connected
 	recoveryHandler.SetDiagnosisWithModel(provider.StructuredWithModel)
 	recoveryHandler.SetLogReader(client.Logs)
+	recoveryHandler.SetWorkerManager(client)
 	if err := recoveryHandler.LoadCatalog("/etc/oppsai/repair-catalog.json"); err != nil {
 		slog.Error("Repair catalog unavailable", "error", err)
 	}

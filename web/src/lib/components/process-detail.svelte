@@ -5,6 +5,7 @@
 	import { issue, recoveryTarget, running } from '../processes';
 	import Button from './ui/button.svelte';
 	import Recovery from './incident-recovery.svelte';
+	import PodmanWorkerRepair from './podman-worker-repair.svelte';
 
 	let { item, incidents, aiConnected, onProjectRepair, refresh }: {
 		item: InventoryItem;
@@ -120,6 +121,9 @@
 		</section>
 	</div>
 	<div class="stack">
+		{#if item.name === 'podman-restart.service' || item.name === 'oppsai-deploy-ready.service'}
+			<PodmanWorkerRepair />
+		{/if}
 		{#if aiConnected && item.projectPath && onProjectRepair}
 			<section class="card form">
 				<h3>Repair project files</h3>
@@ -129,6 +133,15 @@
 						process: item.name, status: item.status, journal: excerpt.slice(-800)
 					}));
 				}}><Sparkles size={16} />Repair project with AI</Button>
+			</section>
+		{/if}
+		{#if aiConnected && item.kind === 'systemd' && !item.manageable}
+			<section class="card form">
+				<h3>Automatic repair unavailable</h3>
+				<p>OppsAi has inspection access to this unit. Running an approved catalog repair requires an explicitly managed service and a matching catalog entry.</p>
+				{#if item.name === 'podman-restart.service'}
+					<p>When the guided installer adds Podman, it disables this global unit and configures a dedicated rootless worker. Check the worker before changing the global unit.</p>
+				{/if}
 			</section>
 		{/if}
 		{#if aiConnected}

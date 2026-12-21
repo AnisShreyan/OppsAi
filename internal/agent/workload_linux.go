@@ -59,7 +59,7 @@ func (s server) serveWorkload(parent context.Context, conn *net.UnixConn, req pl
 	}
 	timeout := 30 * time.Second
 	switch req.Action {
-	case "status", "endpoint", "logs", "capabilities", "inventory":
+	case "status", "endpoint", "logs", "capabilities", "inventory", "worker-repair-check":
 	default:
 		select {
 		case s.workloads.mutations <- struct{}{}:

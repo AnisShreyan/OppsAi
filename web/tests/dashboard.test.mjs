@@ -938,3 +938,21 @@ test('catalog repair displays both commands and waits for approval', async (t) =
 	await button(page, 'Approve repair').click();
 	await visible(page.getByText('Original fault check passed for', { exact: false }));
 });
+
+test('Podman worker repair previews fixed commands and waits for approval', async (t) => {
+	const command = ['/usr/bin/systemctl', '--user', 'restart', 'oppsai-podman.service'];
+	const check = ['/usr/bin/podman', '--remote', '--url', 'unix:///run/oppsai-deploy-engine/podman.sock', 'info', '--format', '{{.Host.Security.Rootless}}'];
+	const { page, requests } = await dashboard(t, {
+		'POST /api/recovery/podman-worker': () => json({ status: 'approval_required', id: 'worker-plan',
+			expiresAt: new Date(Date.now() + 60000).toISOString(), command, check }),
+		'POST /api/recovery/podman-worker/worker-plan/approve': () => json({ status: 'verified' })
+	});
+	await page.goto(origin + '/#process-repair');
+	await button(page, 'Fix Podman worker').click();
+	await visible(page.getByText(JSON.stringify(command), { exact: true }));
+	await visible(page.getByText(JSON.stringify(check), { exact: true }));
+	assert.equal(requests.some(({ key }) => key.endsWith('/approve')), false);
+	await button(page, 'Approve worker repair').click();
+	await visible(page.getByText('Verified recovery. The rootless Podman API is responding again.', { exact: true }));
+	assert.deepEqual(JSON.parse(requests.find(({ key }) => key.endsWith('/approve')).body), { confirmed: true });
+});

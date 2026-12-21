@@ -27,6 +27,7 @@ var (
 
 type Handler struct {
 	manager      platform.RecoveryManager
+	worker       platform.WorkloadManager
 	catalog      []CatalogRepair
 	readLogs     func(context.Context, string) (string, error)
 	diagnose     func(context.Context, string, map[string]any, string, string) (string, error)
@@ -49,6 +50,8 @@ func New(
 
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/incidents/{id}/recovery", h.plan)
+	r.Post("/recovery/podman-worker", h.planWorker)
+	r.Post("/recovery/podman-worker/{planId}/approve", h.approveWorker)
 	r.Post("/services/{unit}/recovery-incident", h.prepareIncident)
 	r.Post("/incidents/{id}/recovery/{planId}/approve", h.approve)
 }
