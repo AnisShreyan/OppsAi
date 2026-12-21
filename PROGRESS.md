@@ -511,3 +511,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - The user's Nginx log showed POST /api/projects/{id}/build returning 502 while health, status, usage and models returned 200. Changed project build responses to report provider error messages and RPC codes with credential-pattern redaction, returning 422 for provider rejection and distinct statuses for busy, disconnected and timed-out requests. No raw provider payloads in logs.
 - Tests cover rejection details, credential redaction, subsequent turns and the project build error response. npm ci/check/build and go test -tags frontend ./... / go vet -tags frontend ./... passed on macOS ARM64 after correcting the new test request content type.
 - Release workflow builds the package on GitHub and exercises existing alpha → alpha.1 → alpha.2 on native disposable systemd runners before publishing. No access to the user's VPS.
+
+### Guided Bubblewrap AppArmor repair
+
+- Added distribution profile installation and loading to Codex setup and the guided updater. The runtime probe creates user and network namespaces as `oppsai`. The updater verifies the existing release script and delegates database and workspace backups to it on version changes.
+- `bash -n scripts/get-oppsai.sh` and `git diff --check` passed. Live AppArmor enforcement on the user VPS remains to be verified.

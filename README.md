@@ -15,7 +15,7 @@ Use a **fresh Ubuntu 24.04 or Debian 13 VPS** running systemd on **AMD64 (`x86_6
 Run this one-line installer on the **VPS terminal**:
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/2cae6cd172988369df3462adf0a68f2d0aece006/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/54b118efe143c8ae4b167673db3627f5fa409f35/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
 ```
 
 During setup:
@@ -27,7 +27,7 @@ During setup:
 If you skipped or need to repair Codex later on the VPS:
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/2cae6cd172988369df3462adf0a68f2d0aece006/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --codex-only
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/54b118efe143c8ae4b167673db3627f5fa409f35/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --codex-only
 ```
 
 ---
@@ -35,6 +35,14 @@ installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/2cae
 ## Update Anytime from SSH (See Latest Changes on Dashboard)
 
 Your configuration (`/etc/oppsai`), SQLite database (`/var/lib/oppsai`), Codex sign-in, TLS setup, and workspace projects (`/srv/oppsai/projects`) are preserved across updates.
+
+### Update a managed alpha installation and repair Codex sandboxing
+
+```bash
+updater=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/54b118efe143c8ae4b167673db3627f5fa409f35/scripts/get-oppsai.sh) && bash -c "$updater" oppsai --update
+```
+
+The guided updater verifies and applies alpha.2 in place when needed using the existing backup and health-check flow. When Codex is installed, it loads the distribution's Bubblewrap AppArmor profile on hosts that restrict unprivileged user namespaces, checks Bubblewrap as the OppsAi account and restarts the dashboard. On an existing alpha.2 install this repairs sandbox setup without reinstalling OppsAi.
 
 ### Option A: Update directly from Git (`main`) on the VPS
 
