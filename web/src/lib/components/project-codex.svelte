@@ -209,7 +209,9 @@
 		<div class="codex-mark"><Sparkles size={23} /></div>
 		<div>
 			<h3>{initialPrompt ? 'Fix with AI' : 'Build with Codex'}</h3>
-			<p class="muted">Retrieve relevant project files, generate a grounded proposal, and choose what to apply.</p>
+			<p class="muted">{initialPrompt
+				? 'Choose a model and reasoning effort, then generate a repair from the failure report. Applying the repair saves the selected changes and queues deployment when supported.'
+				: 'Retrieve relevant project files, generate a grounded proposal, and choose what to apply.'}</p>
 		</div>
 	</header>
 

@@ -599,3 +599,9 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - `npm --prefix web ci`, frontend check and build, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. Browser and Go tests stub the AI provider. They confirm selected model and effort, approved project file application, and verified service restart after approval.
 - Built the alpha.7 test package and installed it in a disposable Ubuntu 24.04 ARM64 systemd container. The recovery smoke test opened an incident for a real failed service, restarted it after approval, and verified it. The deployment smoke test broke a static deployment, applied deterministic repair files through the same endpoint used by Fix with AI, waited for deployment, and checked the served bytes.
 - The full release workflow will run in-place upgrade and repair checks on both Linux architectures. The local full-chain attempt was stopped while waiting for a historical release download. GitHub push requires credentials.
+
+### Retry AI repair with the latest deployment failure
+
+- Project repair now includes the displayed deployment failure report and can start a revised proposal when the approved repair fails deployment. The operator still selects the model and reasoning effort before generation.
+- The managed-service repair button reports a missing Codex connection in place instead of opening chat. The existing typed restart and verification flow remains the execution path.
+- `git diff --check` passed. Application tests were not run.

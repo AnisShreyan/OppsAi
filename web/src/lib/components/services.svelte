@@ -221,8 +221,8 @@
 							{#if !issuesOnly}<td>{service.pid || '—'}</td><td class="ports">{service.ports?.join(', ') || '—'}</td>{/if}
 							<td>
 								{#if canRepair}
-									<Button class="fix" disabled={preparingRecovery} onclick={() => aiConnected ? startRecovery(service) : onassist('')}>
-										<Sparkles size={16} />{aiConnected ? 'Fix with AI' : 'Connect Codex'}
+									<Button class="fix" disabled={preparingRecovery} onclick={() => aiConnected ? startRecovery(service) : (recoveryError = 'Connect Codex in the AI settings, then retry service recovery.')}>
+										<Sparkles size={16} />Fix with AI
 									</Button>
 								{:else if issue(service)}
 									<Button onclick={() => onassist('Diagnose ' + service.name + '. Current status: ' + service.status + '. Ask for redacted logs if needed.')}>
