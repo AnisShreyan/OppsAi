@@ -652,3 +652,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - Frontend check and build, the 27-test browser suite, the focused Podman approval browser test, Go tests and vet passed. The approval tests use a simulated worker to verify command preview, session binding, replay protection and the failure response when the worker does not verify.
 - Bash syntax, Python AST parsing and `git diff --check` passed. The release workflow checks in-place upgrades from alpha.12 on both Linux architectures. A live Podman repair was not performed. GitHub HTTPS credentials are unavailable.
+
+### Alpha.14 release candidate
+
+- Frontend check and build, all 29 browser tests, Go tests and vet passed. The Podman detail regression verifies the worker control is visible, the conflicting catalog warning is absent, and a healthy probe does not send an approval request. The browser uses mocked worker responses.
+- Bash syntax, Python AST parsing and `git diff --check` passed. The workflow gates publication on in-place upgrade checks from alpha.13 on both Linux architectures. HTTPS push requires credentials unavailable in this workspace.

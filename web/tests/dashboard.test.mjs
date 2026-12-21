@@ -956,3 +956,19 @@ test('Podman worker repair previews fixed commands and waits for approval', asyn
 	await visible(page.getByText('Verified recovery. The rootless Podman API is responding again.', { exact: true }));
 	assert.deepEqual(JSON.parse(requests.find(({ key }) => key.endsWith('/approve')).body), { confirmed: true });
 });
+
+test('inspection-only Podman page offers worker repair without a conflicting warning', async (t) => {
+	const { page, requests } = await dashboard(t, {
+		'GET /api/services': () => json([{ name: 'podman-restart.service', kind: 'systemd', status: 'failed', manageable: false }]),
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' }),
+		'POST /api/recovery/podman-worker': () => json({ status: 'healthy' })
+	});
+	await page.goto(origin + '/#processes');
+	await button(page, 'Inspect podman-restart.service').click();
+	await visible(heading(page, 'podman-restart.service'));
+	assert.equal(await heading(page, 'Automatic repair unavailable').count(), 0);
+	assert.equal(await heading(page, 'Diagnose with Codex').count(), 0);
+	await button(page, 'Fix Podman worker').click();
+	await visible(page.getByText('The rootless Podman worker passed its API check.', { exact: true }));
+	assert.equal(requests.some(({ key }) => key.endsWith('/approve')), false);
+});

@@ -15,6 +15,8 @@
 		refresh: () => Promise<void>;
 	} = $props();
 
+	const showWorkerRepair = $derived(item.kind === 'systemd' &&
+		(item.name === 'podman-restart.service' || item.name === 'oppsai-deploy-ready.service'));
 	const canRepair = $derived(item.manageable && item.kind === 'systemd' && item.status === 'failed');
 	const related = $derived(incidents.filter((entry) => item.kind === 'systemd' && entry.service === item.name));
 	let logs = $state('');
@@ -101,8 +103,13 @@
 						<Button variant="danger" onclick={execute} disabled={pending}>Confirm {action}</Button>
 					{/if}
 				</div>
+			{:else if showWorkerRepair}
+				<p class="muted">This system unit is for inspection. Use the worker repair below to check OppsAi’s dedicated rootless Podman API.</p>
 			{:else}<p class="muted">Inspection only</p>{/if}
 		</section>
+		{#if showWorkerRepair}
+			<PodmanWorkerRepair />
+		{/if}
 		<section class="card form">
 			<h3>Retrieved service evidence</h3>
 			{#each related.slice(0, 5) as entry}
@@ -121,9 +128,6 @@
 		</section>
 	</div>
 	<div class="stack">
-		{#if item.name === 'podman-restart.service' || item.name === 'oppsai-deploy-ready.service'}
-			<PodmanWorkerRepair />
-		{/if}
 		{#if aiConnected && item.projectPath && onProjectRepair}
 			<section class="card form">
 				<h3>Repair project files</h3>
@@ -135,16 +139,13 @@
 				}}><Sparkles size={16} />Repair project with AI</Button>
 			</section>
 		{/if}
-		{#if aiConnected && item.kind === 'systemd' && !item.manageable}
+		{#if aiConnected && item.kind === 'systemd' && !item.manageable && !showWorkerRepair}
 			<section class="card form">
 				<h3>Automatic repair unavailable</h3>
 				<p>OppsAi has inspection access to this unit. Running an approved catalog repair requires an explicitly managed service and a matching catalog entry.</p>
-				{#if item.name === 'podman-restart.service'}
-					<p>When the guided installer adds Podman, it disables this global unit and configures a dedicated rootless worker. Check the worker before changing the global unit.</p>
-				{/if}
 			</section>
 		{/if}
-		{#if aiConnected}
+		{#if aiConnected && (!showWorkerRepair || item.manageable)}
 			<Recovery inline diagnose
 				incident={recoveryTarget(item, incidents) ?? { id: '', service: item.name }}
 				{aiConnected} advisoryItem={canRepair ? undefined : item}
@@ -152,7 +153,7 @@
 				onreview={() => (reviewing = true)}
 				onclose={() => (window.location.hash = 'processes')}
 				onverified={() => void reload()} />
-		{:else}
+		{:else if !showWorkerRepair || item.manageable}
 			<section class="card form">
 				<h3>Diagnose with Codex</h3>
 				<a class="link" href="#codex"><Sparkles size={16} /> Connect Codex</a>
