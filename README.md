@@ -34,13 +34,13 @@ installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main
 
 ## Publish projects on your existing HTTPS dashboard
 
-Update a managed alpha or documented source-build installation with one command. Pause project writes and take a VPS snapshot before updating.
+Update a managed VPS to alpha.4 with one command. The updater preserves the existing database, workspace, configuration and settings, and makes a backup before switching versions. Pause project writes and take a VPS snapshot before updating.
 
 ```bash
 update=$(curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.4/update-alpha.sh) && sudo bash -c "$update" oppsai
 ```
 
-The updater backs up the database, workspace and settings, switches to alpha.4, then adds a managed Nginx location on the existing dashboard certificate. Existing and future verified projects receive links immediately after deployment such as `https://oppsai2.anis.ink/p/PROJECT_ID/`. No extra domain or DNS record is required.
+The updater installs alpha.4 and adds the managed Nginx route on the existing dashboard certificate. Existing and future verified deployments receive a live link immediately, for example `https://panel.example.com/p/PROJECT_ID/`. The project is served from the dashboard's root domain; no extra domain or DNS record is required. Podman and its rootless networking, storage and pod dependencies are installed automatically by the guided installer when missing.
 
 Shared hosting isolates project documents using an opaque browser sandbox. It strips dashboard cookies and authorization headers from project requests and strips upstream cookies and sensitive response headers. Browser scripts, anonymous API requests and forms can run. Apps must honor their URL prefix. Browser storage, authenticated cookies, service workers, protocol upgrades and popups are restricted. Use a separate projects hostname for applications that need those capabilities.
 
@@ -141,10 +141,10 @@ sudo -u oppsai oppsai doctor
 
 ### Option C: Update between packaged GitHub prereleases
 
-For existing managed `v0.1.0-alpha` or `v0.1.0-alpha.1` installations tracking GitHub Releases:
+For existing managed installations tracking GitHub Releases, use the alpha.4 update package:
 
 ```sh
-update=$(curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.2/update-alpha.sh) && sudo bash -c "$update" oppsai
+update=$(curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.4/update-alpha.sh) && sudo bash -c "$update" oppsai
 ```
 
 For `v0.1.0-alpha -> v0.1.0-alpha.1` specifically:
@@ -287,15 +287,15 @@ sudo oppsai uninstall --yes
 
 ---
 
-## Clean reinstall an existing managed VPS
+## Clean install alpha.4 on a VPS
 
-The guided installer accepts `--clean-install`. It verifies the installation package before stopping the existing dashboard and agent and archiving the previous configuration, database, workspace, service files, Nginx sites and binaries under `/var/backups/oppsai-clean.*`. Dedicated service accounts, installed host packages and TLS certificates are retained. Existing workloads using the dedicated Podman socket are stopped. After the clean installation, the guided installer automatically installs or reconfigures the rootless Podman engine, including its networking, storage and pod dependencies, and verifies the management agent can access it before proceeding to dashboard HTTPS setup.
+Run this command on the VPS to clean-install the published alpha.4 package. It archives the previous configuration, database, workspace, service files, Nginx sites and binaries under `/var/backups/oppsai-clean.*`, then creates a fresh dashboard and workspace. It automatically installs and verifies rootless Podman plus its networking, storage and pod dependencies. During setup, enter the existing dashboard domain; the installer configures HTTPS through Nginx and routes deployment live URLs through that same domain.
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --clean-install
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/a39296cb844dfa9bc29d59f4bfc9600ad43cbe99/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --clean-install
 ```
 
-This initializes a new dashboard administrator and default empty workspace. If deployment dependency setup needs to be rerun, execute the same guided installer command with `--workloads-only` instead of `--clean-install`. Project-specific runtime packages are installed during the container image build. Keep the backup directory private. The installer uses the published alpha.4 package. Use the source update instructions above for newer development code, including public workload prefix routing. Custom external project directories and volumes remain separate.
+This initializes a new dashboard administrator and default empty workspace. It stops existing workloads using the dedicated Podman socket; custom external project directories and volumes remain separate. Keep the backup directory private. To update an existing VPS while preserving its data and settings, use the **Update Anytime from SSH** command above instead of `--clean-install`.
 
 ## Troubleshooting
 
