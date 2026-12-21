@@ -80,7 +80,7 @@ Static projects keep the snapshot contract above. For other projects, the dashbo
 | PUT /api/projects/{id}/configuration | Same fields. Runtime is `node`, `go`, `python`, `rust`, `php`, `docker`, or `stack`. Port is 1024–65535 inside the container. The health path must be a plain absolute path. |
 | GET /api/projects/{id}/environment | `{names: string[]}` |
 | PATCH /api/projects/{id}/environment | `{set?: Record<string,string>,remove?: string[]}` → `{names: string[]}`. Applies to the next build and activation. `PORT` is assigned by OppsAi. |
-| GET /api/projects/{id}/deployment | Managed release `{active,previous,running,verified,port?,url?}`. The host port is ephemeral and published on IPv4 loopback; `url` is included when running (`http://{id}.localhost:<port>/` under loopback `staticOrigin`, or `http://127.0.0.1:<port>/`). |
+| GET /api/projects/{id}/deployment | Managed release `{active,previous,running,verified,port?,url?}`. The host port is ephemeral and published on IPv4 loopback; `url` is included when running (`http://{id}.localhost:<port>/` under loopback `staticOrigin`, or `https://<static-host>/p/<id>/` for configured HTTPS hosting; omitted when hosting is unavailable). |
 | POST /api/projects/{id}/deployment | `{action:"deploy"|"rollback"|"start"|"stop"|"restart"}` → managed release. Static projects support `deploy` and `rollback`. |
 | POST /api/projects/{id}/deployment/cancel | 202 when cancellation was requested for an in-flight operation, 409 otherwise |
 | GET /api/projects/{id}/deployment/logs | `{logs:string}` with bounded latest build and active application output |

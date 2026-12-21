@@ -33,7 +33,7 @@
 	let release = $state<Release>();
 	const releaseUrl = $derived(
 		release?.running
-			? safeLiveURL(release.url ?? (release.port ? 'http://127.0.0.1:' + release.port + '/' : undefined))
+			? safeLiveURL(release.url)
 			: undefined
 	);
 	let names = $state<string[]>([]);

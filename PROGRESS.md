@@ -9,6 +9,10 @@
 | Docker Desktop `oppsai-local` with Ubuntu 24.04 and rootless Podman 4.9.3 | A signed-in smoke fixture saved and automatically served a static page, Dockerfile API, and two-service stack through the project listener. A failed stack update preserved its active release. Installed the verified dashboard binary in the local container and checked the dashboard health endpoint. |
 | `bash scripts/enable-project-workloads.sh` in a separate Ubuntu systemd Docker container | Installed the worker dependencies, verified Podman's rootless socket and restarted the management agent. The local stack test required Ubuntu's `catatonit` package, which the bootstrap installs explicitly. |
 
+Verified GitHub `main` at `04a1d428c86b97b1b90435bfb8ee51c5b13eaf62`. The VPS installer retry used a fixed working directory for the rootless Podman probe and explicitly installed the CNI plugins on Ubuntu. Installed both Linux AMD64 binaries after backing up their predecessors, dashboard config, and SQLite. Both installed SHA-256 checks matched and both systemd services reported active. The public dashboard returned HTTP 200.
+
+The deployed VPS binaries passed a signed-in smoke run in a temporary dashboard with its own database. A static site, a Dockerfile API, and a two-service Podman stack queued on save and returned the expected routed HTTP responses. A failed update did not replace the verified stack. An SSH forward on local port 28089 also served the existing `puppy-site` snapshot and returned the Paws & Whiskers homepage. Public project hosting awaits a separate HTTPS hostname.
+
 ## Codex draft timeout and static project deployment · 2026-12-21
 
 | Command or check | Result |
@@ -516,3 +520,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - Added distribution profile installation and loading to Codex setup and the guided updater. The runtime probe creates user and network namespaces as `oppsai`. The updater verifies the existing release script and delegates database and workspace backups to it on version changes.
 - `bash -n scripts/get-oppsai.sh` and `git diff --check` passed. Live AppArmor enforcement on the user VPS remains to be verified.
+
+### Public Nginx project hosting
+
+- Added guided Nginx project hostname configuration, separate HTTPS project origin, backup and rollback and removed the direct workload port fallback in the dashboard.
+- `npm --prefix web ci`, `npm --prefix web run check` (zero diagnostics), `npm --prefix web run build`, `go test -tags frontend ./...`, `go vet -tags frontend ./...`, `bash -n scripts/get-oppsai.sh`, and `git diff --check` passed on macOS ARM64. Cross-built Linux ARM64 deployment tests and ran TestLoopbackStaticOriginAndAutoDeploy in disposable Ubuntu Docker, including real loopback HTTP proxy and HTTPS hostname/prefix routing. Public DNS and certificate issuance require a live hostname.

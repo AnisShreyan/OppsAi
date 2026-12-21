@@ -100,6 +100,87 @@ PY
   echo "Open https://$domain/ and sign in with your dashboard account."
 }
 
+configure_project_hosting() {
+  set -euo pipefail
+  cd /
+  local domain=$1 config=/etc/oppsai/config.json
+  local site=/etc/nginx/conf.d/oppsai-projects.conf backup
+  valid_domain "$domain" || { echo 'Enter a valid projects hostname.' >&2; return 1; }
+  [[ -f $config && ! -L $config && ! -L $site ]] || return 1
+  umask 077
+  backup=$(mktemp -d /var/backups/oppsai-projects.XXXXXXXX)
+  cp -p "$config" "$backup/original"
+  cp -p "$config" "$backup/new"
+  python3 - "$backup/new" "$domain" <<'PYCONFIG'
+import json, sys
+from urllib.parse import urlsplit
+path, domain = sys.argv[1:]
+with open(path) as file:
+    config = json.load(file)
+if urlsplit(config.get("origin", "")).hostname == domain:
+    sys.exit("Use a different hostname from the dashboard.")
+listener = config.get("staticListen") or "127.0.0.1:8090"
+if listener != "127.0.0.1:8090" or listener in (config.get("listen"), config.get("projectListen")):
+    sys.exit("Existing custom listener settings require manual configuration.")
+origin = config.get("staticOrigin", "")
+if origin and origin != "https://" + domain:
+    previous = urlsplit(origin)
+    if previous.hostname not in ("localhost", "127.0.0.1", "::1"):
+        sys.exit("Existing custom project hostname requires manual configuration.")
+config["staticListen"] = listener
+config["staticOrigin"] = "https://" + domain
+with open(path, "w") as file:
+    json.dump(config, file, indent=2)
+    file.write("\n")
+PYCONFIG
+  apt-get update
+  apt-get install -y nginx python3-certbot-nginx
+  nginx_site "$domain" | sed 's|proxy_pass http://127.0.0.1:8088;|proxy_pass http://127.0.0.1:8090;|' > "$backup/site"
+  if [[ -e $site ]]; then
+    cmp -s "$site" "$backup/site" || { echo "Existing $site differs. Review manually." >&2; return 1; }
+    cp -p "$site" "$backup/previous-site"
+  else
+    nginx -T > "$backup/nginx"
+    if grep -Fiq -- "$domain" "$backup/nginx"; then
+      echo 'Projects hostname appears in an existing Nginx configuration.' >&2
+      return 1
+    fi
+  fi
+  systemctl enable --now nginx
+  certbot certonly --nginx --cert-name "$domain" -d "$domain" --keep-until-expiring \
+    --deploy-hook 'systemctl reload nginx'
+  rollback_projects() {
+    trap - EXIT
+    echo "Project hosting setup failed. Restoring configuration from $backup." >&2
+    if [[ -f $backup/previous-site ]]; then
+      cp -p "$backup/previous-site" "$site"
+    else
+      rm -f -- "$site"
+    fi
+    cp -p "$backup/original" "$config"
+    systemctl restart oppsai
+    nginx -t && systemctl reload nginx
+  }
+  trap rollback_projects EXIT
+  install -m 0644 "$backup/site" "$site"
+  nginx -t
+  mv "$backup/new" "$config"
+  systemctl restart oppsai.service
+  systemctl reload nginx
+  for attempt in {1..10}; do
+    # The project listener intentionally returns 404 at its root.
+    local status
+    status=$(curl --disable -sS --noproxy '*' --max-time 3 --resolve "$domain:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$domain/" || true)
+    if [[ $status == 404 ]] && runuser -u oppsai -- /usr/local/bin/oppsai doctor --config "$config"; then
+      trap - EXIT
+      echo "Project links use https://$domain/p/PROJECT_ID/. Configuration backup: $backup"
+      return
+    fi
+    sleep 1
+  done
+  exit 1
+}
+
 configure_bubblewrap() {
   local profile=/etc/apparmor.d/bwrap-userns-restrict
   local packaged=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
@@ -214,8 +295,8 @@ main() {
   unset TAR_OPTIONS
   umask 077
   case "${1:-}" in
-    ''|--verify-only|--codex-only|--update) ;;
-    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update]' >&2; exit 2 ;;
+    ''|--verify-only|--codex-only|--update|--project-hosting) ;;
+    *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting HOSTNAME]' >&2; exit 2 ;;
   esac
   echo 'OppsAi v0.1.0-alpha.2 | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
@@ -238,6 +319,11 @@ main() {
     command -v "$tool" >/dev/null || { echo "Missing $tool. Follow Prepare the Linux host in the README." >&2; exit 1; }
   done
   local codex_setup answer
+  if [[ ${1:-} == --project-hosting ]]; then
+    [[ $# == 2 ]] || { echo 'Specify the projects DNS hostname.' >&2; return 1; }
+    "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site configure_project_hosting); configure_project_hosting \"\$1\"" oppsai "$2"
+    return
+  fi
   if [[ ${1:-} == --update ]]; then
     "${elevate[@]}" bash -c "$(declare -f configure_bubblewrap update_dashboard); update_dashboard"
     return
@@ -275,6 +361,10 @@ main() {
     [[ -z $domain ]] && break
     if valid_domain "$domain"; then
       "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site configure_nginx); configure_nginx \"\$1\"" oppsai "$domain"
+      read -rp 'Projects DNS hostname (separate from dashboard, Enter to skip): ' domain
+      if [[ -n $domain ]]; then
+        "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site configure_project_hosting); configure_project_hosting \"\$1\"" oppsai "${domain,,}"
+      fi
       return
     fi
     echo 'Enter a DNS hostname without a scheme, port or path.'

@@ -273,6 +273,20 @@ func TestLoopbackStaticOriginAndAutoDeploy(t *testing.T) {
 	if code := assetRequest(serveWithProxy, "bad.sub.localhost:18089", http.MethodGet, "/").Code; code != http.StatusNotFound {
 		t.Fatalf("multi-level subdomain should fail: %d", code)
 	}
+	h.Origin = "https://projects.example.test"
+	public := h.Static("https://dashboard.example.test")
+	if got := h.workloadLiveURL("SVC01UPPER", backendPort); got != "https://projects.example.test/p/SVC01UPPER/" {
+		t.Fatalf("unexpected HTTPS workload link: %q", got)
+	}
+	publicAPI := assetRequest(public, "projects.example.test", http.MethodGet, "/p/SVC01UPPER/api/health")
+	if publicAPI.Code != http.StatusOK || !strings.Contains(publicAPI.Body.String(), `"/api/health"`) {
+		t.Fatalf("public project reverse proxy: %d %s", publicAPI.Code, publicAPI.Body.String())
+	}
+	publicStatic := assetRequest(public, "projects.example.test", http.MethodGet, "/p/"+projectID+"/")
+	if publicStatic.Code != http.StatusOK || !strings.Contains(publicStatic.Body.String(), "Live cat site") {
+		t.Fatalf("public static project: %d %s", publicStatic.Code, publicStatic.Body.String())
+	}
+	h.Origin = "http://localhost:18089"
 	h.ExcludedListeners = []string{"127.0.0.1:" + strconv.Itoa(backendPort)}
 	if code := assetRequest(h.Static("http://127.0.0.1:18088"), "svc01upper.localhost:18089", http.MethodGet, "/").Code; code != http.StatusServiceUnavailable {
 		t.Fatalf("excluded listener port must be blocked: %d", code)
