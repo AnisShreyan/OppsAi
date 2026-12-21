@@ -104,15 +104,15 @@ configure_project_hosting() {
   set -euo pipefail
   cd /
   local domain=$1 config=/etc/oppsai/config.json
-  local site=/etc/nginx/conf.d/oppsai-projects.conf backup
+  local site=/etc/nginx/conf.d/oppsai-projects.conf backup listener
   valid_domain "$domain" || { echo 'Enter a valid projects hostname.' >&2; return 1; }
   [[ -f $config && ! -L $config && ! -L $site ]] || return 1
   umask 077
   backup=$(mktemp -d /var/backups/oppsai-projects.XXXXXXXX)
   cp -p "$config" "$backup/original"
   cp -p "$config" "$backup/new"
-  python3 - "$backup/new" "$domain" <<'PYCONFIG'
-import json, sys
+  listener=$(python3 - "$backup/new" "$domain" <<'PYCONFIG'
+import ipaddress, json, sys
 from urllib.parse import urlsplit
 path, domain = sys.argv[1:]
 with open(path) as file:
@@ -120,8 +120,24 @@ with open(path) as file:
 if urlsplit(config.get("origin", "")).hostname == domain:
     sys.exit("Use a different hostname from the dashboard.")
 listener = config.get("staticListen") or "127.0.0.1:8090"
-if listener != "127.0.0.1:8090" or listener in (config.get("listen"), config.get("projectListen")):
-    sys.exit("Existing custom listener settings require manual configuration.")
+def loopback_endpoint(value):
+    try:
+        host, port = value.rsplit(":", 1)
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+        address = ipaddress.ip_address(host)
+        if not address.is_loopback or not port.isascii() or not port.isdigit() or not 1 <= int(port) <= 65535:
+            raise ValueError
+        return address, int(port)
+    except (ValueError, AttributeError):
+        sys.exit("Project listener must use an explicit loopback IP and port.")
+
+address, port = loopback_endpoint(listener)
+for other in (config.get("listen"), config.get("projectListen")):
+    if other and loopback_endpoint(other)[1] == port:
+        sys.exit("Project listener conflicts with another OppsAi listener.")
+# Use the validated canonical address in the generated Nginx upstream.
+upstream = f"[{address}]:{port}" if address.version == 6 else f"{address}:{port}"
 origin = config.get("staticOrigin", "")
 if origin and origin != "https://" + domain:
     previous = urlsplit(origin)
@@ -132,10 +148,12 @@ config["staticOrigin"] = "https://" + domain
 with open(path, "w") as file:
     json.dump(config, file, indent=2)
     file.write("\n")
+print(upstream)
 PYCONFIG
+  )
   apt-get update
   apt-get install -y nginx python3-certbot-nginx
-  nginx_site "$domain" | sed 's|proxy_pass http://127.0.0.1:8088;|proxy_pass http://127.0.0.1:8090;|' > "$backup/site"
+  nginx_site "$domain" | sed "s|proxy_pass http://127.0.0.1:8088;|proxy_pass http://$listener;|" > "$backup/site"
   if [[ -e $site ]]; then
     cmp -s "$site" "$backup/site" || { echo "Existing $site differs. Review manually." >&2; return 1; }
     cp -p "$site" "$backup/previous-site"

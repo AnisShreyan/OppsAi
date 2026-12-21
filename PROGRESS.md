@@ -525,3 +525,7 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - Added guided Nginx project hostname configuration, separate HTTPS project origin, backup and rollback and removed the direct workload port fallback in the dashboard.
 - `npm --prefix web ci`, `npm --prefix web run check` (zero diagnostics), `npm --prefix web run build`, `go test -tags frontend ./...`, `go vet -tags frontend ./...`, `bash -n scripts/get-oppsai.sh`, and `git diff --check` passed on macOS ARM64. Cross-built Linux ARM64 deployment tests and ran TestLoopbackStaticOriginAndAutoDeploy in disposable Ubuntu Docker, including real loopback HTTP proxy and HTTPS hostname/prefix routing. Public DNS and certificate issuance require a live hostname.
+
+### Preserve existing project listener
+
+- Corrected guided public hosting to retain the configured IPv4/IPv6 loopback address and port and use its canonical form in the Nginx upstream. Rejects non-loopback addresses and ports conflicting with other listeners. Tested the config transformation with custom IPv4 and IPv6 listeners, default listener, invalid public address and dashboard collision. `bash -n scripts/get-oppsai.sh` and `git diff --check` passed. Live DNS and certificate issuance pending.
