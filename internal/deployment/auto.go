@@ -75,7 +75,7 @@ func (h Handler) AutoDeploy(ctx context.Context, id, folder, runtime string) (st
 		ctx = opCtx
 	}
 	result, err := h.Workloads.Workload(ctx, request)
-	if err == nil && (!result.Running || !result.Verified || result.Port == 0) {
+	if err == nil && (!result.Verified || !allowedWorkloadPort(result.Port, result.Running, h.ExcludedListeners)) {
 		err = platform.ErrWorkloadHealth
 	}
 	outcome := "success"

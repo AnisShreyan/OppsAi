@@ -56,7 +56,7 @@
 	let appliedLiveUrl = $state('');
 	let deployError = $state('');
 	let usageVersion = $state(0);
-	const safeAppliedLiveUrl = $derived(safeLiveURL(appliedLiveUrl));
+	const safeAppliedLiveUrl = $derived(safeLiveURL(appliedLiveUrl, project.id));
 
 	const activeModel = $derived(
 		models.find((item) => item.model === selectedModel || item.id === selectedModel)

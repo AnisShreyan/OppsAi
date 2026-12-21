@@ -8,11 +8,12 @@
 	type Release = { active: string; previous: string; running: boolean; verified: boolean; port?: number; url?: string };
 	type Action = 'deploy' | 'rollback' | 'start' | 'stop' | 'restart';
 
-	let { environment, projectId, queueDeployment, deploymentPending = false }: {
+	let { environment, projectId, queueDeployment, deploymentPending = false, onrelease }: {
 		environment: boolean;
 		projectId: string | number;
 		queueDeployment?: () => Promise<void>;
 		deploymentPending?: boolean;
+		onrelease?: () => void;
 	} = $props();
 	const root = $derived('/projects/' + encodeURIComponent(projectId));
 	const endpoint = $derived(root + '/deployment');
@@ -33,7 +34,7 @@
 	let release = $state<Release>();
 	const releaseUrl = $derived(
 		release?.running
-			? safeLiveURL(release.url)
+			? safeLiveURL(release.url, projectId)
 			: undefined
 	);
 	let names = $state<string[]>([]);
@@ -131,9 +132,11 @@
 		error = '';
 		try {
 			release = await api<Release>(endpoint, 'POST', { action });
+			onrelease?.();
 		} catch (cause) {
 			error = errorMessage(cause);
 			release = await api<Release>(endpoint).catch(() => release);
+			onrelease?.();
 		} finally {
 			busy = undefined;
 		}

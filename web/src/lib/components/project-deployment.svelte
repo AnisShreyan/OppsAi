@@ -6,7 +6,7 @@
 	import Dialog from './ui/dialog.svelte';
 	import State from './state.svelte';
 
-	let { projectId, publicHosting }: { projectId: string | number; publicHosting: boolean } = $props();
+	let { projectId, publicHosting, onrelease }: { projectId: string | number; publicHosting: boolean; onrelease?: () => void } = $props();
 	type Deployment = { active?: string; previous?: string; url?: string; previewUrl?: string };
 	type Action = 'deploy' | 'rollback';
 	let deployment = $state<Deployment>();
@@ -27,7 +27,7 @@
 		dashboardHostname: string,
 		id: string | number
 	) {
-		const safe = safeLiveURL(value, { host: dashboardHost, hostname: dashboardHostname });
+		const safe = safeLiveURL(value, id, { host: dashboardHost, hostname: dashboardHostname });
 		if (!safe) return;
 		try {
 			const url = new URL(safe);
@@ -68,6 +68,7 @@
 		try {
 			deployment = await api<Deployment>(endpoint, 'POST', { action });
 			if (!deployment.active) throw new Error('The server did not confirm an active deployment.');
+			onrelease?.();
 			notice = action === 'deploy'
 				? (deployment.url ? 'Static snapshot published.' : 'Private snapshot ready.')
 				: 'Previous snapshot restored.';
@@ -81,7 +82,7 @@
 </script>
 
 {#if !publicHosting}
-	<p class="support-note">Snapshots are available as signed-in previews with scripts disabled. Public hosting needs a separate HTTPS hostname. <a href="https://github.com/AnisShreyan/OppsAi/blob/main/docs/install.md#publish-static-projects-through-an-existing-https-proxy" target="_blank" rel="noopener noreferrer">Static hosting setup</a></p>
+	<p class="support-note">Snapshots are available as signed-in previews with scripts disabled. Enable HTTPS project hosting on the VPS to publish a live URL. <a href="https://github.com/AnisShreyan/OppsAi/blob/main/docs/install.md#publish-static-projects-through-an-existing-https-proxy" target="_blank" rel="noopener noreferrer">Static hosting setup</a></p>
 {/if}
 
 <div class="toolbar">

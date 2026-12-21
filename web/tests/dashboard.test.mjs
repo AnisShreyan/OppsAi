@@ -712,3 +712,73 @@ test('opens Deployment and creates a private static snapshot without public host
 	assert.equal(await page.getByRole('link', { name: 'Open preview' }).getAttribute('href'), previewUrl);
 	assert.equal(await page.getByRole('link', { name: 'Open site' }).count(), 0);
 });
+
+test('shows a verified same-dashboard deployment URL as soon as its queued build finishes', async (t) => {
+	const project = { id: 'public-site', name: 'Public site', path: 'public-site', runtime: 'static', createdAt: stamp };
+	const liveURL = 'https://' + new URL(origin).host + '/p/public-site/';
+	let state = 'idle';
+	const { page } = await dashboard(t, {
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/public-site': () => json(project),
+		'GET /api/projects/discover': () => json([]),
+		'GET /api/projects/capabilities': () => json({ empty: true, deploy: true, deploymentJobs: true }),
+		'GET /api/projects/public-site/deployment/job': () => json({ status: state }),
+		'GET /api/projects/public-site/deployment': () => json(state === 'ready' ? { active: 'snapshot', url: liveURL } : {}),
+		'POST /api/projects/public-site/deployment': () => {
+			state = 'ready';
+			return json({ active: 'snapshot', url: liveURL });
+		}
+	});
+	await page.goto(origin + '/#projects');
+	await button(page, project.name).click();
+	await button(page, 'Deployment').click();
+	await button(page, 'Deploy snapshot').click();
+	await button(page, 'Start deployment').click();
+	await visible(page.getByRole('link', { name: 'Open site' }));
+	assert.equal(await page.getByRole('link', { name: 'Open site' }).getAttribute('href'), liveURL);
+	await visible(page.getByRole('link', { name: 'Open live site' }));
+	assert.equal(await page.getByRole('link', { name: 'Open live site' }).getAttribute('href'), liveURL);
+});
+
+test('rejects dashboard and other-project paths as shared deployment links', async (t) => {
+	const project = { id: 'private', name: 'Private project', path: 'private', runtime: 'static', createdAt: stamp };
+	const dashboardHost = 'https://' + new URL(origin).host;
+	let url = dashboardHost + '/api/session';
+	const { page } = await dashboard(t, {
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/private': () => json(project),
+		'GET /api/projects/discover': () => json([]),
+		'GET /api/projects/capabilities': () => json({ empty: true, deploy: true }),
+		'GET /api/projects/private/deployment': () => json({ active: 'snapshot', url })
+	});
+	await page.goto(origin + '/#projects');
+	await button(page, project.name).click();
+	await button(page, 'Deployment').click();
+	await visible(page.getByText('Active snapshot', { exact: true }));
+	assert.equal(await page.getByRole('link', { name: 'Open site' }).count(), 0);
+	assert.equal(await page.getByRole('link', { name: 'Open live site' }).count(), 0);
+	url = dashboardHost + '/p/another-project/';
+	await page.getByRole('button', { name: 'Refresh deployment' }).click();
+	await visible(page.getByText('Active snapshot', { exact: true }));
+	assert.equal(await page.getByRole('link', { name: 'Open site' }).count(), 0);
+});
+
+test('queued Podman deployment publishes a main-domain link without reopening the project', async (t) => {
+	const project = { id: 'web-app', name: 'Web app', path: 'web-app', runtime: 'node', createdAt: stamp };
+	const liveURL = 'https://' + new URL(origin).host + '/p/web-app/';
+	let state = 'queued';
+	const { page } = await dashboard(t, {
+		'GET /api/projects': () => json([project]),
+		'GET /api/projects/web-app': () => json(project),
+		'GET /api/projects/discover': () => json([]),
+		'GET /api/projects/capabilities': () => json({ empty: true, deploy: true, workloads: true, deploymentJobs: true }),
+		'GET /api/projects/web-app/deployment/job': () => json({ status: state }),
+		'GET /api/projects/web-app/deployment': () => json(state === 'ready' ? { active: 'release', running: true, verified: true, url: liveURL } : {})
+	});
+	await page.goto(origin + '/#projects');
+	await button(page, project.name).click();
+	await visible(page.getByText('Deployment queued…', { exact: true }));
+	state = 'ready';
+	await visible(page.getByRole('link', { name: 'Open live site' }));
+	assert.equal(await page.getByRole('link', { name: 'Open live site' }).getAttribute('href'), liveURL);
+});

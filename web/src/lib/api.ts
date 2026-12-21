@@ -170,6 +170,7 @@ function isLoopbackHost(hostname: string): boolean {
 
 export function safeLiveURL(
 	value: string | undefined,
+	projectId: string | number | undefined,
 	dashboardLocation?: { host: string; hostname: string }
 ): string | undefined {
 	if (!value) return undefined;
@@ -185,7 +186,13 @@ export function safeLiveURL(
 		const hostClean = url.hostname.replace(/\.$/, '').toLowerCase();
 		const dashboardHostClean = location.hostname.replace(/\.$/, '').toLowerCase();
 		if (url.protocol === 'https:') {
-			return hostClean !== dashboardHostClean ? url.href : undefined;
+			if (hostClean !== dashboardHostClean) return url.href;
+			// Shared hosting is sandboxed by the server. Only permit the exact
+			// project root on the configured dashboard host, never dashboard APIs.
+			if (projectId === undefined || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(String(projectId))) return undefined;
+			return url.host.toLowerCase() === location.host.toLowerCase() &&
+				url.pathname === '/p/' + encodeURIComponent(projectId) + '/' &&
+				!url.search && !url.hash ? url.href : undefined;
 		}
 		if (url.protocol === 'http:' && isLoopbackHost(hostClean) && url.port) {
 			return url.host.toLowerCase() !== location.host.toLowerCase() ? url.href : undefined;

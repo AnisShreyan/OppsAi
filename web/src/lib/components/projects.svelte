@@ -46,7 +46,7 @@
 	let checkingRelease = $state(false);
 	let releaseRevision = $state(0);
 	const deploymentPending = $derived(job?.status === 'queued' || job?.status === 'running');
-	const safeProjectLiveUrl = $derived(safeLiveURL(liveUrl));
+	const safeProjectLiveUrl = $derived(safeLiveURL(liveUrl, project?.id));
 	let discovered = $state<ProjectSummary[]>();
 	const unregistered = $derived(discovered?.filter((item) => !projects.some((project) => project.path === item.path)));
 	let loading = $state(true);
@@ -214,9 +214,9 @@
 			);
 			if (signal?.aborted || project?.id !== selected.id) return;
 			job = current;
-			if (current.status === 'ready' && previous !== 'ready') {
+			if (current.status === 'ready' && (previous !== 'ready' || !liveUrl)) {
 				await loadLiveUrl(selected);
-				if (project?.id === selected.id) releaseRevision++;
+				if (project?.id === selected.id && previous !== 'ready') releaseRevision++;
 			}
 		} catch (cause) {
 			if (!signal?.aborted && project?.id === selected.id && deploymentPending) liveDeployError = errorMessage(cause);
@@ -317,16 +317,19 @@
 	}
 
 	async function loadLiveUrl(selectedProject: Project) {
-		if (selectedProject.runtime !== 'static' && !workloadAvailable) return;
+		if (selectedProject.runtime === 'compose') return;
 		try {
 			const status = await api<{ active?: string; url?: string; previewUrl?: string; running?: boolean }>(
 				'/projects/' + encodeURIComponent(selectedProject.id) + '/deployment'
 			);
 			if (project?.id !== selectedProject.id) return;
-			if (status.active) {
+			if (status.active && status.running !== false) {
 				const pathname = '/api/projects/' + encodeURIComponent(selectedProject.id) + '/deployment/preview/';
 				preview = status.previewUrl === pathname ? pathname : '';
 				liveUrl = status.url ?? '';
+			} else {
+				preview = '';
+				liveUrl = '';
 			}
 		} catch {
 			// Live link is optional when not yet deployed.
@@ -344,7 +347,7 @@
 			liveUrl = loaded.liveUrl ?? '';
 			liveDeployError = loaded.deployError ?? '';
 			detail = 'overview';
-			if (!liveUrl) void loadLiveUrl(loaded);
+			void loadLiveUrl(loaded);
 		} catch (cause) {
 			error = errorMessage(cause);
 		} finally {
@@ -484,9 +487,9 @@
 		{:else if detail === 'health'}
 			{#key project.id}<Health projectId={project.id} />{/key}
 		{:else if detail === 'deployment' && project.runtime === 'static'}
-			{#key releaseRevision}<Deployment projectId={project.id} publicHosting={deploymentAvailable} />{/key}
+			{#key releaseRevision}<Deployment projectId={project.id} publicHosting={deploymentAvailable} onrelease={() => project && loadLiveUrl(project)} />{/key}
 		{:else if (detail === 'deployment' || detail === 'environment') && workloadAvailable}
-			{#key releaseRevision}<Workload projectId={project.id} environment={detail === 'environment'} queueDeployment={capabilities?.deploymentJobs ? queueRelease : undefined} {deploymentPending} />{/key}
+			{#key releaseRevision}<Workload projectId={project.id} environment={detail === 'environment'} queueDeployment={capabilities?.deploymentJobs ? queueRelease : undefined} {deploymentPending} onrelease={() => project && loadLiveUrl(project)} />{/key}
 		{:else if detail === 'domain' && domainsAvailable}
 			{#key project.id}<Domain projectId={project.id} />{/key}
 		{/if}

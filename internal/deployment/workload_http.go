@@ -273,7 +273,7 @@ func (h Handler) workload(w http.ResponseWriter, r *http.Request, id, folder, ru
 		URL string `json:"url,omitempty"`
 	}
 	var liveURL string
-	if result.Running && result.Port > 0 {
+	if result.Verified && allowedWorkloadPort(result.Port, result.Running, h.ExcludedListeners) {
 		liveURL = h.workloadLiveURL(id, result.Port)
 	}
 	api.JSON(w, http.StatusOK, workloadResponse{WorkloadResult: result, URL: liveURL})
