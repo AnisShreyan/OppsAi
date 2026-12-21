@@ -204,3 +204,38 @@ func TestAutoRestartRequiresAgentAllowlistAndAudit(t *testing.T) {
 		t.Fatalf("automatic action bypassed its required audit: %v", err)
 	}
 }
+
+func TestAIRecoveryFromFailedServiceWithoutIncident(t *testing.T) {
+	manager := &fakeServices{service: platform.Service{Name: "crashed.service", Status: "failed", Kind: "systemd", Manageable: true}}
+	var fingerprint string
+	h := New(manager, func(context.Context, string) (string, bool, error) {
+		return fingerprint, fingerprint != "", nil
+	}, func(r *http.Request) (string, error) {
+		return r.Header.Get("Test-Session"), nil
+	}, func(*http.Request, string, string, string) error { return nil })
+	h.SetIncidentOpener(func(_ context.Context, unit string) (string, error) {
+		fingerprint = "service/" + unit
+		return "fresh", nil
+	})
+	h.SetDiagnosisWithModel(func(_ context.Context, _ string, _ map[string]any, model, effort string) (string, error) {
+		if model != "repair-model" || effort != "low" {
+			t.Fatalf("model settings were lost: %q %q", model, effort)
+		}
+		return `{"unit":"crashed.service","action":"restart","diagnosis":"Restart after a transient failure."}`, nil
+	})
+	router := chi.NewRouter()
+	h.Routes(router)
+	prepare := request(t, router, "/services/crashed.service/recovery-incident", "", "session")
+	if prepare.Code != http.StatusOK || fingerprint != "service/crashed.service" || manager.changes != 0 {
+		t.Fatalf("unexpected preparation result: %d %s", prepare.Code, prepare.Body)
+	}
+	planResp := request(t, router, "/incidents/fresh/recovery", `{"diagnose":true,"model":"repair-model","effort":"low"}`, "session")
+	var plan planResponse
+	if err := json.Unmarshal(planResp.Body.Bytes(), &plan); err != nil || planResp.Code != http.StatusOK || plan.ID == "" || manager.changes != 0 {
+		t.Fatalf("unexpected plan: %d %s", planResp.Code, planResp.Body)
+	}
+	approved := request(t, router, "/incidents/fresh/recovery/"+plan.ID+"/approve", `{"confirmed":true}`, "session")
+	if approved.Code != http.StatusOK || manager.changes != 1 || !strings.Contains(approved.Body.String(), `"status":"verified"`) {
+		t.Fatalf("unexpected restart result: %d %s", approved.Code, approved.Body)
+	}
+}

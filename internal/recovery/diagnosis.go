@@ -11,6 +11,12 @@ import (
 )
 
 func (h *Handler) SetDiagnosis(diagnose func(context.Context, string, map[string]any) (string, error)) {
+	h.SetDiagnosisWithModel(func(ctx context.Context, prompt string, schema map[string]any, _, _ string) (string, error) {
+		return diagnose(ctx, prompt, schema)
+	})
+}
+
+func (h *Handler) SetDiagnosisWithModel(diagnose func(context.Context, string, map[string]any, string, string) (string, error)) {
 	h.diagnose = diagnose
 }
 
@@ -20,7 +26,7 @@ type recommendation struct {
 	Diagnosis string
 }
 
-func (h *Handler) diagnoseService(ctx context.Context, state platform.ServiceDiagnostic) (recommendation, error) {
+func (h *Handler) diagnoseService(ctx context.Context, state platform.ServiceDiagnostic, model, effort string) (recommendation, error) {
 	evidence, err := json.Marshal(state)
 	if err != nil {
 		return recommendation{}, err
@@ -38,7 +44,7 @@ func (h *Handler) diagnoseService(ctx context.Context, state platform.ServiceDia
 			"diagnosis": map[string]string{"type": "string"},
 		},
 	}
-	reply, err := h.diagnose(ctx, prompt, schema)
+	reply, err := h.diagnose(ctx, prompt, schema, model, effort)
 	if err != nil {
 		return recommendation{}, err
 	}

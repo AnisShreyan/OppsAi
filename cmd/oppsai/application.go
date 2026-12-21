@@ -58,6 +58,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		session, err := authService.Lookup(r)
 		return session.ID, err
 	}, auditStore.RecordChecked)
+	recoveryHandler.SetIncidentOpener(incidentStore.OpenServiceFailure)
 	monitor := &monitoring.Monitor{
 		Workspace: cfg.Workspace, Incidents: incidentStore, Projects: projectHandler.Count,
 		Services: func(ctx context.Context) ([]monitoring.ServiceState, error) {
@@ -92,7 +93,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		}, err
 	}
 	projectHandler.AIConnected = provider.Connected
-	recoveryHandler.SetDiagnosis(provider.Structured)
+	recoveryHandler.SetDiagnosisWithModel(provider.StructuredWithModel)
 	assistant := ai.Handler{Provider: provider, Audit: auditStore}
 	ctx, stop := context.WithCancel(context.Background())
 	var background sync.WaitGroup

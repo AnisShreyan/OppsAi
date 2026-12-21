@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { APIError, api, errorMessage, formatDate, type Incident } from '../api';
+	import { APIError, api, errorMessage, formatDate, type Incident, type CodexModel } from '../api';
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 
-	let { diagnose = false, incident, aiConnected, onclose, onverified }: { diagnose?: boolean; incident: Incident; aiConnected: boolean; onclose: () => void; onverified: () => void } = $props();
+	let { diagnose = false, incident, aiConnected, onclose, onverified }: { diagnose?: boolean; incident: Pick<Incident, 'id' | 'service'>; aiConnected: boolean; onclose: () => void; onverified: () => void } = $props();
 
 	type Plan = {
 		id: string;
@@ -22,14 +22,34 @@
 	let verified = $state<Verified>();
 	let diagnosis = $state('');
 	let failure = $state<Failure>();
-	let loading = $state(true);
+	let loading = $state(false);
+	let choosingModel = $state(false);
+	let models = $state<CodexModel[]>([]);
+	let loadingModels = $state(false);
+	let modelError = $state('');
+	let model = $state('');
+	let effort = $state('');
+	const efforts = $derived(models.find((entry) => entry.model === model)?.supportedReasoningEfforts ?? []);
+
+	async function chooseModel() {
+		choosingModel = true;
+		loadingModels = true;
+		modelError = '';
+		try {
+			models = await api<CodexModel[]>('/ai/models') ?? [];
+		} catch (cause) {
+			modelError = errorMessage(cause);
+		} finally {
+			loadingModels = false;
+		}
+	}
 	let diagnosing = $state(false);
 	let approving = $state(false);
 	let expired = $state(false);
 	let evidence = $derived(Array.isArray(plan?.evidence) ? plan.evidence.slice(0, 20).join('\n').slice(0, 4000) : plan?.evidence?.slice(0, 4000));
 	const endpoint = () => '/incidents/' + encodeURIComponent(incident.id) + '/recovery';
 
-	onMount(() => { void review(diagnose && aiConnected); });
+	onMount(() => { if (diagnose && aiConnected) void chooseModel(); else void review(); });
 
 	$effect(() => {
 		if (!plan) return;
@@ -47,6 +67,7 @@
 	}
 
 	async function review(withDiagnosis = false) {
+		choosingModel = false;
 		loading = true;
 		diagnosing = withDiagnosis;
 		failure = undefined;
@@ -55,7 +76,7 @@
 		expired = false;
 		try {
 			const received = await api<Omit<Plan, 'action'> & { action: 'restart' | 'observe'; diagnosis?: string }>(
-				endpoint(), 'POST', withDiagnosis ? { diagnose: true } : {}
+				endpoint(), 'POST', withDiagnosis ? { diagnose: true, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}
 			);
 			if (withDiagnosis && received.action === 'observe' && received.incidentId === incident.id &&
 				received.service === incident.service && received.observedStatus === 'failed' &&
@@ -101,7 +122,28 @@
 </script>
 
 <Dialog open title="Review service restart" {onclose} locked={approving}>
-	{#if loading}
+	{#if choosingModel}
+		<p>Choose how Codex should diagnose <strong>{incident.service}</strong>. Any restart requires separate approval.</p>
+		{#if modelError}<p role="alert">{modelError}</p>{/if}
+		<label>Codex model
+			<select bind:value={model} onchange={() => (effort = '')} disabled={loadingModels}>
+				<option value="">Account default</option>
+				{#each models as entry (entry.id)}<option value={entry.model}>{entry.displayName}</option>{/each}
+			</select>
+		</label>
+		<label>Reasoning effort
+			<select bind:value={effort} disabled={loadingModels || !efforts.length}>
+				<option value="">Model default</option>
+				{#each efforts as option (option.reasoningEffort)}
+					<option value={option.reasoningEffort}>{option.reasoningEffort} — {option.description}</option>
+				{/each}
+			</select>
+		</label>
+		<div class="actions">
+			<Button onclick={onclose}>Cancel</Button>
+			<Button onclick={() => review(true)} disabled={loadingModels}>Generate recovery plan</Button>
+		</div>
+	{:else if loading}
 		<p role="status" class="muted">{diagnosing ? 'Inspecting the unit and asking Codex for a diagnosis…' : 'Checking whether the service can be restarted…'}</p>
 	{:else if verified}
 		<p class="inline-notice" role="status">Restart verified for <strong>{verified.service}</strong>.</p>
@@ -130,7 +172,7 @@
 			{#if expired && !approving}
 				<Button onclick={() => review()}>Review a new plan</Button>
 			{:else}
-				{#if aiConnected && !diagnosis}<Button onclick={() => review(true)} disabled={approving}>Diagnose with AI</Button>{/if}
+				{#if aiConnected && !diagnosis}<Button onclick={chooseModel} disabled={approving}>Diagnose with AI</Button>{/if}
 				<Button variant="danger" onclick={approve} disabled={approving}>Approve restart</Button>
 			{/if}
 		</div>

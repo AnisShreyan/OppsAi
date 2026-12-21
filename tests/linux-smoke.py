@@ -124,7 +124,7 @@ def request(path, method="GET", payload=None, headers=None, expect=200):
 
 
 
-def recovery_smoke(auth, check):
+def recovery_smoke(auth, check, prepare_incident=False):
     name = "alpha-acceptance-smoke.service"
     unit = Path("/etc/systemd/system") / name
     marker = Path("/run/oppsai-acceptance-ready")
@@ -156,14 +156,20 @@ def recovery_smoke(auth, check):
                     for s in json.loads(data)), "Inactive allowlisted service was absent or incorrectly marked")
         subprocess.run(["systemctl", "start", name], check=False, timeout=10)
 
-        incident = None
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            _, data = request("/api/incidents", headers=auth)
-            incident = next((i for i in json.loads(data) if i.get("service") == name and i["status"] == "active"), None)
-            if incident:
-                break
-            time.sleep(1)
+        if prepare_incident:
+            subprocess.run(["systemctl", "is-failed", "--quiet", name], check=True, timeout=10)
+            _, data = request(f"/api/services/{name}/recovery-incident", "POST", headers=check)
+            incident = json.loads(data)
+            require(incident["service"] == name, "Recovery preparation returned the wrong service")
+        else:
+            incident = None
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                _, data = request("/api/incidents", headers=auth)
+                incident = next((i for i in json.loads(data) if i.get("service") == name and i["status"] == "active"), None)
+                if incident:
+                    break
+                time.sleep(1)
         require(incident is not None, "Failed test service did not create an active incident")
         request(f"/api/services/{name}/logs", headers=auth)
         actions = f"/api/services/{name}/actions"
@@ -326,7 +332,7 @@ def project_health_smoke(auth, check, project_id):
             worker.join(timeout=5)
 
 
-def deployment_smoke(auth, check):
+def deployment_smoke(auth, check, apply_repair=False):
     config = Path("/etc/oppsai/config.json")
     original = config.read_bytes()
     enabled = json.loads(original)
@@ -386,8 +392,24 @@ def deployment_smoke(auth, check):
                 "Failed static deployment did not create an incident")
         static(public_path, host, 200, original_html)
 
-        request(file_path, "PUT", updated_html, check, expect=204)
-        _, result = request(route, "POST", {"action": "deploy"}, check)
+        if apply_repair:
+            _, applied = request(f"/api/projects/{project['id']}/build/apply", "POST", {"files": [
+                {"path": "index.html", "action": "upsert", "content": updated_html.decode()},
+            ]}, check)
+            require(json.loads(applied)["deploymentQueued"], "Approved repair did not queue deployment")
+            for _ in range(30):
+                _, job = request(route + "/job", headers=auth)
+                status = json.loads(job)["status"]
+                if status == "ready":
+                    break
+                require(status != "failed", f"Repair deployment failed: {job}")
+                time.sleep(1)
+            else:
+                raise RuntimeError("Repair deployment did not finish")
+            _, result = request(route, headers=auth)
+        else:
+            request(file_path, "PUT", updated_html, check, expect=204)
+            _, result = request(route, "POST", {"action": "deploy"}, check)
         second = json.loads(result)
         require(second["active"] != first["active"] and second["previous"] == first["active"], "Deployment state did not rotate")
         static(public_path, host, 200, updated_html)

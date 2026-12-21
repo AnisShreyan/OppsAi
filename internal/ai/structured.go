@@ -8,8 +8,12 @@ import (
 )
 
 func (c *Codex) Structured(ctx context.Context, prompt string, schema map[string]any) (string, error) {
+	return c.StructuredWithModel(ctx, prompt, schema, "", "")
+}
+
+func (c *Codex) StructuredWithModel(ctx context.Context, prompt string, schema map[string]any, model, effort string) (string, error) {
 	var final string
-	if err := c.turn(ctx, prompt, "", "", "", schema, &final, true, func(Event) error { return nil }); err != nil {
+	if err := c.turn(ctx, prompt, "", model, effort, schema, &final, true, func(Event) error { return nil }); err != nil {
 		return "", err
 	}
 	if len(final) == 0 || len(final) > 4096 {

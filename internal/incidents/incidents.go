@@ -60,6 +60,28 @@ func Apply(ctx context.Context, tx *sql.Tx, observation Observation, now time.Ti
 	return err
 }
 
+// OpenServiceFailure records a failure already verified by the management agent.
+func (s Store) OpenServiceFailure(ctx context.Context, unit string) (string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	key := "service/" + unit
+	err = Apply(ctx, tx, Observation{
+		Key: key, Title: unit + " failed", Severity: "critical",
+		Summary: "The management agent verified that the service is failed.", Active: true,
+	}, time.Now())
+	if err != nil {
+		return "", err
+	}
+	var id string
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM incidents WHERE fingerprint=? AND resolved_at IS NULL", key).Scan(&id); err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
 func (s Store) Count(ctx context.Context) *int {
 	var count int
 	if err := s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM incidents WHERE resolved_at IS NULL").Scan(&count); err != nil {

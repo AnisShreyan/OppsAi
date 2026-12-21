@@ -417,6 +417,7 @@
 					aria-pressed={detail === view}
 					onclick={() => {
 						if (detail !== view && onleave()) {
+							repairPrompt = '';
 							detail = view;
 							if (project && (view === 'overview' || view === 'deployment')) void loadLiveUrl(project);
 						}
@@ -490,7 +491,6 @@
 				<ProjectCodex
 					{project}
 					initialPrompt={repairPrompt}
-					onrepairstarted={() => (repairPrompt = '')}
 					{ai}
 					{onassist}
 					onapplied={(runtime, appliedUrl, appliedDeployError, queued) => {

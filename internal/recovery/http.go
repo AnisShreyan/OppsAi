@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnisShreyan/OppsAi/internal/ai"
 	"github.com/AnisShreyan/OppsAi/internal/api"
 	"github.com/AnisShreyan/OppsAi/internal/operations"
 	"github.com/AnisShreyan/OppsAi/internal/platform"
@@ -26,7 +27,8 @@ var (
 
 type Handler struct {
 	manager      platform.RecoveryManager
-	diagnose     func(context.Context, string, map[string]any) (string, error)
+	diagnose     func(context.Context, string, map[string]any, string, string) (string, error)
+	openIncident func(context.Context, string) (string, error)
 	readIncident func(context.Context, string) (string, bool, error)
 	sessionID    func(*http.Request) (string, error)
 	audit        func(*http.Request, string, string, string) error
@@ -45,7 +47,41 @@ func New(
 
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/incidents/{id}/recovery", h.plan)
+	r.Post("/services/{unit}/recovery-incident", h.prepareIncident)
 	r.Post("/incidents/{id}/recovery/{planId}/approve", h.approve)
+}
+
+// SetIncidentOpener records a freshly observed service failure.
+func (h *Handler) SetIncidentOpener(open func(context.Context, string) (string, error)) {
+	h.openIncident = open
+}
+
+func (h *Handler) prepareIncident(w http.ResponseWriter, r *http.Request) {
+	if h.manager == nil || h.sessionID == nil || h.openIncident == nil {
+		api.Error(w, http.StatusNotImplemented, "service recovery is unavailable")
+		return
+	}
+	if session, err := h.sessionID(r); err != nil || session == "" {
+		api.Error(w, http.StatusUnauthorized, "an active session is required")
+		return
+	}
+	if !h.enter(w) {
+		return
+	}
+	defer func() { <-h.slots }()
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	unit := chi.URLParam(r, "unit")
+	if _, err := h.inspectFailedUnit(ctx, unit); err != nil {
+		h.failure(w, err)
+		return
+	}
+	id, err := h.openIncident(ctx, unit)
+	if err != nil {
+		h.failure(w, err)
+		return
+	}
+	api.JSON(w, http.StatusOK, map[string]string{"id": id, "service": unit})
 }
 
 type planResponse struct {
@@ -70,9 +106,15 @@ type result struct {
 
 func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Diagnose bool `json:"diagnose"`
+		Diagnose bool   `json:"diagnose"`
+		Model    string `json:"model"`
+		Effort   string `json:"effort"`
 	}
 	if !api.Decode(w, r, &input) {
+		return
+	}
+	if !ai.ValidModel(input.Model) || !ai.ValidEffort(input.Effort) {
+		api.Error(w, http.StatusBadRequest, "Invalid Codex model or reasoning effort.")
 		return
 	}
 	session, incidentID, ok := h.authorizeRequest(w, r)
@@ -98,7 +140,7 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		defer cancel()
-		suggestion, err := h.diagnoseService(ctx, state)
+		suggestion, err := h.diagnoseService(ctx, state, input.Model, input.Effort)
 		if err != nil {
 			api.Error(w, http.StatusBadGateway, "AI diagnosis could not complete. A manual restart plan is available.")
 			return
@@ -265,6 +307,13 @@ func (h *Handler) preflight(parent context.Context, id string) (platform.Service
 	}
 	unit, isService := strings.CutPrefix(fingerprint, "service/")
 	if !active || !isService || !unitName.MatchString(unit) {
+		return platform.ServiceDiagnostic{}, errOutside
+	}
+	return h.inspectFailedUnit(ctx, unit)
+}
+
+func (h *Handler) inspectFailedUnit(ctx context.Context, unit string) (platform.ServiceDiagnostic, error) {
+	if !unitName.MatchString(unit) {
 		return platform.ServiceDiagnostic{}, errOutside
 	}
 	service, err := h.manager.InspectService(ctx, unit)

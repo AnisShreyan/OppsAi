@@ -581,3 +581,21 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. The repair regression confirms one proposal request and no apply request.
 - The alpha.6 updater keeps the existing Nginx configuration and uses the in-place update path. The release workflow tests persistence through alpha.5 to alpha.6 on disposable AMD64 and ARM64 Linux runners before publishing. Those upgrade jobs have not run.
 - GitHub HTTPS authentication is unavailable and SSH rejected the active key.
+
+### Model selection for AI repair
+
+- Project repair opens the project workbench with the failure context and waits for the selected model and reasoning effort before generating the reviewable proposal.
+- Service recovery offers the same model choices and passes the selections to the read-only Codex diagnosis. The existing incident, allowlist, approval and verification checks still govern restarts.
+- Updated the existing browser cases for the new selection step. Ran gofmt and git diff --check. Application tests were not run.
+
+### Open service recovery directly from the failed unit
+
+- A failed manageable systemd unit can start recovery before the monitor records its incident. The authenticated preparation route rereads the unit through the protected agent and records an active incident only when the unit is allowlisted and currently failed. Diagnosis, restart approval and verification still run through the existing incident recovery routes.
+- Project repair labels the apply action and reports when applying the selected files queued deployment. Deployment status remains visible while the job runs.
+- Ran gofmt and git diff --check. Application tests and live recovery were not run.
+
+### Alpha.7 release candidate
+
+- `npm --prefix web ci`, frontend check and build, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. Browser and Go tests stub the AI provider. They confirm selected model and effort, approved project file application, and verified service restart after approval.
+- Built the alpha.7 test package and installed it in a disposable Ubuntu 24.04 ARM64 systemd container. The recovery smoke test opened an incident for a real failed service, restarted it after approval, and verified it. The deployment smoke test broke a static deployment, applied deterministic repair files through the same endpoint used by Fix with AI, waited for deployment, and checked the served bytes.
+- The full release workflow will run in-place upgrade and repair checks on both Linux architectures. The local full-chain attempt was stopped while waiting for a historical release download. GitHub push requires credentials.

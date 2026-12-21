@@ -22,7 +22,24 @@
 	} = $props();
 	let services = $state<InventoryItem[]>([]);
 	let incidents = $state<Incident[]>([]);
-	let reviewing = $state<Incident>();
+	let reviewing = $state<Pick<Incident, 'id' | 'service'>>();
+	let preparingRecovery = $state(false);
+	let recoveryError = $state('');
+
+	async function startRecovery(service: InventoryItem) {
+		if (preparingRecovery) return;
+		recoveryError = '';
+		preparingRecovery = true;
+		try {
+			reviewing = recoveryTarget(service, incidents) ?? await api<Pick<Incident, 'id' | 'service'>>(
+				'/services/' + encodeURIComponent(service.name) + '/recovery-incident', 'POST'
+			);
+		} catch (cause) {
+			recoveryError = errorMessage(cause);
+		} finally {
+			preparingRecovery = false;
+		}
+	}
 	let scope = $state('');
 	let error = $state('');
 	let notice = $state('');
@@ -176,7 +193,7 @@
 				</thead>
 				<tbody>
 					{#each visible as service}
-						{@const target = recoveryTarget(service, incidents)}
+						{@const canRepair = service.kind === 'systemd' && service.manageable && service.status === 'failed'}
 						{@const Icon =
 							service.kind === 'listener'
 								? Network
@@ -203,13 +220,14 @@
 							</td>
 							{#if !issuesOnly}<td>{service.pid || '—'}</td><td class="ports">{service.ports?.join(', ') || '—'}</td>{/if}
 							<td>
-								{#if issue(service)}
-									<Button class="fix" onclick={() => {
-										if (target && aiConnected) reviewing = target;
-										else onassist('Diagnose and suggest a repair for ' + service.kind + ' ' + service.name +
-											'. Current status: ' + service.status + '. Use read-only evidence and explain how to verify recovery. ' +
-											'Ask for redacted logs if needed. Do not execute recovery actions.');
-									}}><Sparkles size={16} />{target && aiConnected ? 'Fix with AI' : 'Diagnose with AI'}</Button>
+								{#if canRepair}
+									<Button class="fix" disabled={preparingRecovery} onclick={() => aiConnected ? startRecovery(service) : onassist('')}>
+										<Sparkles size={16} />{aiConnected ? 'Fix with AI' : 'Connect Codex'}
+									</Button>
+								{:else if issue(service)}
+									<Button onclick={() => onassist('Diagnose ' + service.name + '. Current status: ' + service.status + '. Ask for redacted logs if needed.')}>
+										<Sparkles size={16} />Diagnose with AI
+									</Button>
 								{/if}
 								<Button variant="ghost" aria-label={'Inspect ' + service.name} onclick={() => select(service, 'details')}>
 									<Ellipsis size={16} />
@@ -222,6 +240,8 @@
 		</div>
 	{/if}
 </section>
+
+{#if recoveryError}<p class="inline-error" role="alert">{recoveryError}</p>{/if}
 
 {#if reviewing}
 	<Recovery

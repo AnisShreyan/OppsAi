@@ -38,7 +38,8 @@ Module `github.com/AnisShreyan/OppsAi`. All API paths start with `/api`. Except 
 | POST /api/projects/{id}/build | `{prompt,model?,effort?,query?}` → `{summary,model?,usage?,searchMode,context,files:[{path,action,status,content,currentContent?}]}` for operator review. |
 | POST /api/projects/{id}/build/apply | `{files:[{path,action,content}]}` → `{applied,runtime,files:[string],deploymentQueued?,deployError?}` inside the project workspace. |
 | GET /api/incidents | Array of `{id,title,severity,status,summary,firstSeen,lastSeen,service?}` |
-| POST /api/incidents/{id}/recovery | `{diagnose?: boolean}` → `{id,incidentId,service,action,observedStatus,evidence,risk,expiresAt,diagnosis?}` for a restart. An AI recommendation of `observe` has no `id` or `expiresAt`. An empty object requests the manual plan. |
+| POST /api/services/{unit}/recovery-incident | No request body. Rechecks a failed allowlisted systemd unit through the agent and opens or refreshes an incident. Returns `{id,service}` for recovery planning. |
+| POST /api/incidents/{id}/recovery | `{diagnose?: boolean, model?: string, effort?: string}` → `{id,incidentId,service,action,observedStatus,evidence,risk,expiresAt,diagnosis?}` for a restart. An AI recommendation of `observe` has no `id` or `expiresAt`. Model and reasoning effort apply to AI diagnosis. Omitting them uses the provider defaults. An empty object requests the manual plan. |
 | POST /api/incidents/{id}/recovery/{planId}/approve | `{confirmed:true}` → `{status:"verified",service,observedStatus,verifiedAt}` after observed recovery |
 | GET /api/ai/status | `{available,connected,inferenceVerified,personalAccountAvailable,accountType?,pendingLogin?,loginError?,reason?}` |
 | GET /api/ai/usage | ChatGPT buckets `[{limitId,limitName?,primary?,secondary?}]`. Windows have `usedPercent`, `windowDurationMins`, and `resetsAt` in Unix seconds, where available. 409 for an ineligible account or when the provider is busy. |

@@ -22,14 +22,12 @@
 	let {
 		project,
 		initialPrompt = '',
-		onrepairstarted,
 		ai,
 		onassist,
 		onapplied
 	}: {
 		project: Project;
 		initialPrompt?: string;
-		onrepairstarted?: () => void;
 		ai?: AIStatus;
 		onassist: (prompt: string) => void;
 		onapplied: (runtime: string, liveUrl?: string, deployError?: string, deploymentQueued?: boolean) => void;
@@ -133,14 +131,6 @@
 		selectedEffort = match?.defaultReasoningEffort ?? '';
 	}
 
-	$effect(() => {
-		if (!initialPrompt || !ai?.connected || loadingModels) return;
-		untrack(() => {
-			onrepairstarted?.();
-			void runBuild();
-		});
-	});
-
 	async function runBuild() {
 		if (building || applying || !ai?.connected || !prompt.trim() || overrideTooLong) return;
 		building = true;
@@ -187,6 +177,7 @@
 			appliedLiveUrl = result.liveUrl ?? '';
 			deployError = result.deployError ?? '';
 			applyNotice = `Applied ${result.applied} file change${result.applied === 1 ? '' : 's'} (runtime: ${result.runtime}).`;
+			if (result.deploymentQueued) applyNotice += ' Deployment queued. Watch its status to confirm recovery.';
 			proposal = undefined;
 			onapplied(result.runtime, result.liveUrl, result.deployError, result.deploymentQueued);
 			await loadRAG(searchTooLong ? '' : searchQuery);
@@ -217,7 +208,7 @@
 	<header class="card codex-intro">
 		<div class="codex-mark"><Sparkles size={23} /></div>
 		<div>
-			<h3>Build with Codex</h3>
+			<h3>{initialPrompt ? 'Fix with AI' : 'Build with Codex'}</h3>
 			<p class="muted">Retrieve relevant project files, generate a grounded proposal, and choose what to apply.</p>
 		</div>
 	</header>
@@ -316,7 +307,7 @@
 						{#if deployError}<p class="inline-error" role="alert">Auto-deploy failed: {deployError}</p>{/if}
 						<div class="actions">
 							<Button type="submit" variant="primary" disabled={building || applying || loadingModels || !prompt.trim() || overrideTooLong}>
-								<Sparkles size={16} /> {building ? 'Building proposal…' : 'Generate changes'}
+								<Sparkles size={16} /> {building ? 'Building proposal…' : initialPrompt ? 'Generate repair proposal' : 'Generate changes'}
 							</Button>
 						</div>
 					</form>
@@ -374,7 +365,7 @@
 					<div class="actions">
 						<Button onclick={() => (proposal = undefined)} disabled={applying || building}>Discard</Button>
 						<Button variant="primary" onclick={applyChanges} disabled={applying || building || loadingRAG || !chosenFiles.length}>
-							<Check size={16} /> {applying ? 'Applying…' : `Apply ${chosenFiles.length} file${chosenFiles.length === 1 ? '' : 's'}`}
+							<Check size={16} /> {applying ? 'Applying…' : initialPrompt ? 'Apply repair' : `Apply ${chosenFiles.length} file${chosenFiles.length === 1 ? '' : 's'}`}
 						</Button>
 					</div>
 				</section>
