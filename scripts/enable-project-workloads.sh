@@ -40,7 +40,7 @@ if command -v podman >/dev/null; then
   podman_already_installed=true
 fi
 apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends podman catatonit uidmap slirp4netns fuse-overlayfs dbus-user-session
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends podman catatonit uidmap slirp4netns fuse-overlayfs dbus-user-session containernetworking-plugins
 if [[ $podman_already_installed == false ]]; then
   systemctl disable --now podman.socket podman.service podman-auto-update.timer podman-restart.service
 fi
@@ -113,6 +113,6 @@ UNIT
 
 systemctl daemon-reload
 systemctl start oppsai-deploy-ready.service
-test "$("${as_worker[@]}" /usr/bin/podman --remote --url "unix://$runtime/podman.sock" info --format '{{.Host.Security.Rootless}}')" = true
+test "$(cd / && "${as_worker[@]}" /usr/bin/podman --remote --url "unix://$runtime/podman.sock" info --format '{{.Host.Security.Rootless}}')" = true
 systemctl restart "$agent"
 systemctl is-active "$agent"
