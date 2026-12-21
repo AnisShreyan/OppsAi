@@ -15,7 +15,7 @@ Use a **fresh Ubuntu 24.04 or Debian 13 VPS** running systemd on **AMD64 (`x86_6
 Run this one-line installer on the **VPS terminal**:
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/54b118efe143c8ae4b167673db3627f5fa409f35/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
 ```
 
 During setup:
@@ -27,7 +27,7 @@ During setup:
 If you skipped or need to repair Codex later on the VPS:
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/54b118efe143c8ae4b167673db3627f5fa409f35/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --codex-only
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --codex-only
 ```
 
 ---
@@ -46,12 +46,12 @@ Shared hosting isolates project documents using an opaque browser sandbox. It st
 
 ## Publish project links through Nginx
 
-On current source builds, the project listener serves verified static sites and running workloads at `https://projects.example.com/p/PROJECT_ID/`. Point a separate projects DNS hostname to the VPS, with ports 80 and 443 reachable. The guided installer derives `projects.<dashboard-hostname>` automatically after configuring dashboard HTTPS, or reuses the configured public project hostname. For example, dashboard `panel.example.com` uses `projects.panel.example.com`. Create the corresponding DNS record at your DNS provider or use an existing wildcard record.
+On current source builds, the project listener serves verified static sites and running workloads at `https://projects.example.com/p/PROJECT_ID/`. Point a separate projects DNS hostname to the VPS, with ports 80 and 443 reachable. For applications that need a separate origin, create the corresponding DNS record at your DNS provider or use an existing wildcard record.
 
-For an existing VPS running the current source build, enable automatic project hostname detection with `--project-hosting`. To select a different existing DNS hostname, append it as an optional argument.
+For an existing VPS running the current source build, choose a separate public projects hostname with `--project-hosting projects.example.com`.
 
 ```bash
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --project-hosting
+installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --project-hosting projects.example.com
 ```
 
 This creates the dedicated Nginx site, requests its certificate, updates only the project hosting settings and retains a configuration backup in `/var/backups/oppsai-projects.*`. The dashboard and project origins must differ. Keep workload ports private. Apps using the shared prefix must use relative URLs or honor `X-Forwarded-Prefix`.
@@ -63,10 +63,10 @@ Your configuration (`/etc/oppsai`), SQLite database (`/var/lib/oppsai`), Codex s
 ### Update a managed alpha installation and repair Codex sandboxing
 
 ```bash
-updater=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/54b118efe143c8ae4b167673db3627f5fa409f35/scripts/get-oppsai.sh) && bash -c "$updater" oppsai --update
+updater=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$updater" oppsai --update
 ```
 
-The guided updater verifies and applies alpha.2 in place when needed using the existing backup and health-check flow. When Codex is installed, it loads the distribution's Bubblewrap AppArmor profile on hosts that restrict unprivileged user namespaces, checks Bubblewrap as the OppsAi account and restarts the dashboard. On an existing alpha.2 install this repairs sandbox setup without reinstalling OppsAi.
+The guided updater verifies and applies alpha.3 in place when needed using the existing backup and health-check flow. When Codex is installed, it loads the distribution's Bubblewrap AppArmor profile on hosts that restrict unprivileged user namespaces, checks Bubblewrap as the OppsAi account and restarts the dashboard. On an existing alpha.3 install this repairs sandbox setup without reinstalling OppsAi.
 
 ### Option A: Update directly from Git (`main`) on the VPS
 
@@ -295,7 +295,7 @@ The guided installer accepts `--clean-install`. It verifies the installation pac
 installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --clean-install
 ```
 
-This initializes a new dashboard administrator and default empty workspace. Keep the backup directory private. The installer uses the published alpha.2 package. Use the source update instructions above for newer development code, including public workload prefix routing. Custom external project directories and volumes remain separate.
+This initializes a new dashboard administrator and default empty workspace. Keep the backup directory private. The installer uses the published alpha.3 package. Use the source update instructions above for newer development code, including public workload prefix routing. Custom external project directories and volumes remain separate.
 
 ## Troubleshooting
 

@@ -176,6 +176,7 @@ if origin and origin != "https://" + domain:
         sys.exit("Existing custom project hostname requires manual configuration.")
 config["staticListen"] = listener
 config["staticOrigin"] = "https://" + domain
+config["sharedProjectOrigin"] = False
 with open(path, "w") as file:
     json.dump(config, file, indent=2)
     file.write("\n")
@@ -258,18 +259,22 @@ configure_bubblewrap() {
     --ro-bind / / /usr/bin/true
 }
 
-update_dashboard() {
+apply_shared_update() {
   set -euo pipefail
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-  local config=/etc/oppsai/config.json
   local updater digest
   updater=$(curl --disable -fsSL --proto '=https' --proto-redir '=https' \
-    https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.2/update-alpha.sh)
+    https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.3/update-alpha.sh)
   # Check the downloaded file before evaluating it. Command substitution strips
   # trailing newlines, so restore the release script's final newline here.
-  digest=5287495d12f2ba3da73f532d9732ce626a55a880053513474a1aedebbd0a7a54
+  digest=a103bddace82ca57cdf1f8055c90c4e35dd5e09d79bf8e738f161395921d33d9
   printf '%s\n' "$updater" | sha256sum | awk -v expected="$digest" '$1 == expected { ok=1 } END { exit !ok }'
   bash -c "$updater" oppsai
+}
+
+update_dashboard() {
+  local config=/etc/oppsai/config.json
+  apply_shared_update
   if [[ -f $config ]] && { [[ -x /usr/local/bin/codex || -x /usr/bin/codex ]] ||
       python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1])).get("codexBinary"))' "$config"; }; then
     configure_bubblewrap
@@ -385,9 +390,9 @@ archive_installation() {
 }
 
 main() {
-  local archive=oppsai_0.1.0-alpha.2_linux_test.tar.gz
-  local digest=fec8cd4f96d2ad80bc385cbd1beb641f919382f8a2d8fd0387ca3be03540dc6e
-  local url=https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.2
+  local archive=oppsai_0.1.0-alpha.3_linux_test.tar.gz
+  local digest=daadf009318e2795f03b65e2a1e8f354f83dbce2f5d171206025dad0ff7044be
+  local url=https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.3
   local arch tool
   local -a elevate=()
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -397,7 +402,7 @@ main() {
     ''|--verify-only|--codex-only|--update|--project-hosting|--clean-install) ;;
     *) echo 'Usage: bash get-oppsai.sh [--verify-only|--codex-only|--update|--project-hosting [HOSTNAME]|--clean-install]' >&2; exit 2 ;;
   esac
-  echo 'OppsAi v0.1.0-alpha.2 | Disposable test VPS only'
+  echo 'OppsAi v0.1.0-alpha.3 | Disposable test VPS only'
   [[ $(uname -s) == Linux && -r /etc/os-release ]] || { echo 'Use Ubuntu 24.04 or Debian 13.' >&2; exit 1; }
   . /etc/os-release
   case "$ID:${VERSION_ID:-}" in
@@ -420,11 +425,15 @@ main() {
   local codex_setup answer
   if [[ ${1:-} == --project-hosting ]]; then
     [[ $# -le 2 ]] || { echo 'Usage: --project-hosting [HOSTNAME]' >&2; return 1; }
+    if [[ $# == 1 ]]; then
+      "${elevate[@]}" bash -c "$(declare -f apply_shared_update); apply_shared_update"
+      return
+    fi
     "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site detect_project_domain configure_project_hosting); configure_project_hosting \"\$1\"" oppsai "${2:-}"
     return
   fi
   if [[ ${1:-} == --update ]]; then
-    "${elevate[@]}" bash -c "$(declare -f configure_bubblewrap update_dashboard); update_dashboard"
+    "${elevate[@]}" bash -c "$(declare -f configure_bubblewrap apply_shared_update update_dashboard); update_dashboard"
     return
   fi
   codex_setup="$(declare -f configure_bubblewrap install_codex); install_codex"
@@ -442,7 +451,7 @@ main() {
   printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
   tar -xzf "$archive" --strip-components=1
   openssl dgst -sha256 -verify test.pub -signature install.sh.sig install.sh
-  OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.2 "linux_$arch"
+  OPPSAI_RELEASE_DIR="$PWD" bash ./install.sh --verify-only v0.1.0-alpha.3 "linux_$arch"
   if [[ ${1:-} == --verify-only ]]; then echo 'Verification complete. Nothing installed.'; return; fi
   if [[ ${1:-} == --clean-install ]]; then
     "${elevate[@]}" bash -c "$(declare -f archive_installation); archive_installation"
@@ -463,8 +472,8 @@ main() {
     [[ -z $domain ]] && break
     if valid_domain "$domain"; then
       "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site configure_nginx); configure_nginx \"\$1\"" oppsai "$domain"
-      echo 'Configuring the projects subdomain from the dashboard hostname.'
-      "${elevate[@]}" bash -c "$(declare -f valid_domain nginx_site detect_project_domain configure_project_hosting); configure_project_hosting" || echo 'Project hosting is pending. Add the indicated DNS record and rerun --project-hosting.' >&2
+      echo 'Publishing projects through the existing dashboard HTTPS hostname.'
+      "${elevate[@]}" bash -c "$(declare -f apply_shared_update); apply_shared_update"
       return
     fi
     echo 'Enter a DNS hostname without a scheme, port or path.'
