@@ -255,12 +255,11 @@ test('limits service controls to manageable units and requires a fresh verified 
 	assert.equal(await button(restricted, 'Logs').count(), 0);
 	assert.equal(await restricted.getByRole('combobox').count(), 0);
 	await button(page, 'Inspect restricted.service').click();
-	assert.equal(await page.getByRole('dialog').getByRole('combobox').count(), 0);
-	await button(page,'Close dialog').click();
+	await visible(heading(page, 'restricted.service'));
+	assert.equal(await page.getByRole('dialog').count(), 0);
+	await page.getByRole('link', { name: 'All processes' }).click();
 	await button(page,'Inspect demo.service').click();
-	await button(page, 'Logs').click();
-	await visible(page.getByText('Observed failed unit', { exact: true }));
-	await button(page, 'Close dialog').click();
+	await visible(page.locator('pre.logs').filter({ hasText: 'Observed failed unit' }));
 	await page.getByRole('link', { name: 'Incidents' }).click();
 	await button(page, 'Review restart').click();
 	await visible(page.getByText('Brief downtime', { exact: false }));
@@ -577,7 +576,7 @@ test('limits managed AI recovery to a matching unit, handles observe-only and ex
 	await page.getByLabel('Reasoning effort').selectOption('low');
 	await button(page, 'Generate recovery plan').click();
 	await visible(page.getByText('Recommended action is to observe the service.'));
-	assert.match(page.url(), /#process-repair$/);
+	await visible(heading(page, unit.name));
 	await visible(heading(page, 'Retrieved service evidence'));
 	assert.equal(await button(page,'Approve restart').count(),0);
 	await button(page,'Close').click();
@@ -588,7 +587,11 @@ test('limits managed AI recovery to a matching unit, handles observe-only and ex
 	await visible(page.getByText('This restart plan has expired.'));
 	assert.equal(await button(page,'Approve restart').count(),0);
 	await button(page,'Cancel').click();
+	await page.getByRole('link', { name: 'Fix with AI' }).click();
+	await visible(heading(page, 'Process repair'));
+	await visible(page.getByRole('row').filter({ hasText: 'other.service' }));
 	await page.getByLabel('Search processes').fill('7777');
+	await visible(page.getByText('Inspection only', { exact: true }));
 	assert.equal(await page.getByRole('row').count(),2);
 	assert.equal(await button(page,'Fix with AI').count(),0);
 	await visible(page.getByText('Inspection only', { exact: true }));
@@ -834,13 +837,49 @@ test('Fix with AI reviews model settings before generating a project repair prop
 		/startup command could not find server\.js/);
 });
 
-test('Diagnose with AI drafts advisory help for a crashed service without an incident', async (t) => {
+test('Diagnose with AI opens inline model selection for a crashed service without an incident', async (t) => {
 	const { page, requests } = await dashboard(t, {
 		'GET /api/services': () => json([{ name: 'crashed.service', status: 'failed', kind: 'systemd', manageable: false }]),
 		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' })
 	});
 	await page.goto(origin + '/#processes');
 	await button(page, 'Diagnose with AI').click();
-	assert.match(await page.getByRole('textbox', { name: 'Message to assistant' }).inputValue(), /crashed\.service.*failed/);
+	await visible(heading(page, 'crashed.service'));
+	await visible(button(page, 'Run diagnosis'));
 	assert.equal(requests.some(({ key }) => key.startsWith('POST ')), false);
+});
+
+test('process detail filters journal evidence and verifies an approved repair inline', async (t) => {
+	let active = false;
+	const { page, requests } = await dashboard(t, {
+		'GET /api/services': () => json([{ name: 'demo.service', status: active ? 'active' : 'failed', kind: 'systemd', manageable: true }]),
+		'GET /api/services/demo.service/logs': () => json({ logs: 'ordinary entry\nERROR connection refused' }),
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' }),
+		'GET /api/ai/models': () => json([{ id: 'm', model: 'repair-model', displayName: 'Repair',
+			supportedReasoningEfforts: [{ reasoningEffort: 'low', description: 'Quick' }] }]),
+		'POST /api/services/demo.service/recovery-incident': () => json({ service: 'demo.service', id: 'fresh' }),
+		'POST /api/incidents/fresh/recovery': () => json({ id: 'plan', incidentId: 'fresh', service: 'demo.service',
+			observedStatus: 'failed', diagnosis: 'Transient failure', logEvidence: 'ERROR connection refused', logStatus: 'retrieved',
+			action: 'restart', expiresAt: new Date(Date.now() + 60000).toISOString() }),
+		'POST /api/incidents/fresh/recovery/plan/approve': () => {
+			active = true;
+			return json({ status: 'verified', service: 'demo.service', observedStatus: 'active', verifiedAt: stamp });
+		}
+	});
+	await page.goto(origin + '/#processes');
+	await button(page, 'Inspect demo.service').click();
+	await visible(heading(page, 'demo.service'));
+	await page.reload();
+	await page.getByLabel('Search service logs').fill('error');
+	await visible(page.getByText('ERROR connection refused', { exact: true }));
+	await page.getByLabel('Reasoning effort').selectOption('low');
+	await button(page, 'Generate recovery plan').click();
+	await visible(button(page, 'Approve restart'));
+	assert.equal(active, false);
+	assert.deepEqual(JSON.parse(requests.find(r => r.key.endsWith('/fresh/recovery')).body),
+		{ diagnose: true, logQuery: 'error', model: 'repair-model', effort: 'low' });
+	await button(page, 'Approve restart').click();
+	await visible(page.getByText('Restart verified for', { exact: false }));
+	assert.equal(active, true);
+	assert.equal(await page.getByRole('dialog').count(), 0);
 });

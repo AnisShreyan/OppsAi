@@ -94,6 +94,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	}
 	projectHandler.AIConnected = provider.Connected
 	recoveryHandler.SetDiagnosisWithModel(provider.StructuredWithModel)
+	recoveryHandler.SetLogReader(client.Logs)
 	assistant := ai.Handler{Provider: provider, Audit: auditStore}
 	ctx, stop := context.WithCancel(context.Background())
 	var background sync.WaitGroup

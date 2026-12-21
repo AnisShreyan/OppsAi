@@ -47,7 +47,7 @@
 	type View = (typeof nav)[number]['id'] | keyof typeof secondary;
 	let host = $state('');
 	let brief = $state<string>();
-	let repairUnit = $state<string>();
+	let processKey = $state('');
 	let page = $state<View>('overview');
 	let session = $state<Session>();
 	let username = $state('');
@@ -107,13 +107,10 @@
 		requestAnimationFrame(() => document.getElementById('question')?.focus());
 	}
 
-	function openProcessRepair(unit: string) {
-		repairUnit = unit;
-		window.location.hash = 'process-repair';
-	}
-
 	function syncPage() {
-		const id = window.location.hash.slice(1);
+		const hash = window.location.hash.slice(1);
+		const detail = hash.startsWith('processes/');
+		const id = detail ? 'processes' : hash;
 		const next =
 			id === 'services'
 				? 'processes'
@@ -128,7 +125,7 @@
 		if (assistant) closeAssistant();
 		window.scrollTo(0, 0);
 		if (page !== 'projects') brief = undefined;
-		if (page !== 'process-repair') repairUnit = undefined;
+		processKey = detail ? hash.slice('processes/'.length) : '';
 		accountMenu = false;
 	}
 
@@ -456,7 +453,7 @@
 		{#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 		{#if page === 'overview'}
 			<Overview onnew={newProject} />
-		{:else if page !== 'projects'}
+		{:else if page !== 'projects' && !processKey}
 			<div class="bar hero">
 				<div>
 					<h1>{page === 'codex' ? 'Personal Codex' : title}</h1>
@@ -485,7 +482,7 @@
 		<div class="layout" class:home={page === 'overview'} hidden={page !== 'overview' && page !== 'codex'}>
 			{#if page === 'overview'}
 				<div class="stack">
-					<Services compact onassist={assist} aiConnected={!!status?.connected} /><ActivityLog compact />
+					<Services compact aiConnected={!!status?.connected} /><ActivityLog compact />
 				</div>
 			{/if}
 			<Assistant
@@ -501,7 +498,7 @@
 				onconnected={assistantConnected}
 				onclose={closeAssistant}
 			>
-				<Services compact issuesOnly onassist={assist} aiConnected={!!status?.connected} />
+				<Services compact issuesOnly aiConnected={!!status?.connected} />
 			</Assistant>
 		</div>
 		{#if page === 'projects'}<Projects
@@ -513,8 +510,8 @@
 			/>
 		{:else if page === 'terminal'}<Terminal />
 		{:else if page === 'files'}<Files onassist={assist} ondirty={(dirty) => (editorDirty = dirty)} />
-		{:else if page === 'processes'}<Services onassist={assist} aiConnected={!!status?.connected} onrepair={openProcessRepair} />
-		{:else if page === 'process-repair'}<Services workbench issuesOnly initialUnit={repairUnit} onassist={assist} aiConnected={!!status?.connected} />
+		{:else if page === 'processes'}{#key processKey}<Services {processKey} aiConnected={!!status?.connected} />{/key}
+		{:else if page === 'process-repair'}<Services workbench issuesOnly aiConnected={!!status?.connected} />
 		{:else if page === 'monitoring'}<Overview monitoring />
 		{:else if page === 'activity'}<ActivityLog />
 		{:else if page === 'incidents'}<Incidents onassist={assist} aiConnected={status?.connected === true} />

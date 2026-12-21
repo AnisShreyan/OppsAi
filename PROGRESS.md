@@ -621,3 +621,14 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. The browser regression verifies navigation into the workbench, evidence, model and effort selection, observe-only and expired plans.
 - Alpha.9 workflow includes the data-preserving upgrade and actual recovery checks on disposable AMD64 and ARM64 runners.
+
+### Individual process diagnosis pages
+
+- Process names, inspect actions and AI actions open a dedicated hash route keyed by kind, name and process PID where applicable. The detail page shows related incidents, searchable redacted service logs, model and effort controls, and inline service actions.
+- The authenticated recovery endpoint retrieves up to 60 recent matching journal lines (12,000 characters) from the agent. Other processes use the advisory turn endpoint inline. Updated existing browser expectations for navigation.
+- Ran gofmt and `git diff --check`. Application checks and live VPS recovery were not run for this revision.
+
+### Alpha.10 release candidate
+
+- `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (25 passed after correcting navigation and log selectors), `go test -tags frontend ./...` and `go vet -tags frontend ./...` passed. Browser coverage includes a direct page reload, filtered logs, model and effort selection, and inline restart approval and verification using mocked responses. The Go diagnosis fixture confirmed journal filtering and credential redaction before provider submission.
+- `bash -n scripts/update-alpha-ten.sh`, Python AST parsing and `git diff --check` passed. The release workflow checks the upgrade from alpha.9 and real service and deployment recovery on both architectures.

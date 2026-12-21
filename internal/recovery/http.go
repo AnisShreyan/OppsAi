@@ -27,6 +27,7 @@ var (
 
 type Handler struct {
 	manager      platform.RecoveryManager
+	readLogs     func(context.Context, string) (string, error)
 	diagnose     func(context.Context, string, map[string]any, string, string) (string, error)
 	openIncident func(context.Context, string) (string, error)
 	readIncident func(context.Context, string) (string, bool, error)
@@ -94,6 +95,8 @@ type planResponse struct {
 	Risk           string     `json:"risk"`
 	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
 	Diagnosis      string     `json:"diagnosis,omitempty"`
+	LogEvidence    string     `json:"logEvidence,omitempty"`
+	LogStatus      string     `json:"logStatus,omitempty"`
 }
 
 type result struct {
@@ -107,10 +110,15 @@ type result struct {
 func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Diagnose bool   `json:"diagnose"`
+		LogQuery string `json:"logQuery"`
 		Model    string `json:"model"`
 		Effort   string `json:"effort"`
 	}
 	if !api.Decode(w, r, &input) {
+		return
+	}
+	if len(input.LogQuery) > 512 {
+		api.Error(w, http.StatusBadRequest, "Log filter exceeds 512 bytes.")
 		return
 	}
 	if !ai.ValidModel(input.Model) || !ai.ValidEffort(input.Effort) {
@@ -140,7 +148,9 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		defer cancel()
-		suggestion, err := h.diagnoseService(ctx, state, input.Model, input.Effort)
+		logs, logStatus := h.serviceLogEvidence(ctx, state.Name, input.LogQuery)
+		response.LogEvidence, response.LogStatus = logs, logStatus
+		suggestion, err := h.diagnoseService(ctx, state, logs, logStatus, input.Model, input.Effort)
 		if err != nil {
 			api.Error(w, http.StatusBadGateway, "AI diagnosis could not complete. A manual restart plan is available.")
 			return

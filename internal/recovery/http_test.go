@@ -239,3 +239,28 @@ func TestAIRecoveryFromFailedServiceWithoutIncident(t *testing.T) {
 		t.Fatalf("unexpected restart result: %d %s", approved.Code, approved.Body)
 	}
 }
+
+func TestJournalEvidenceForDiagnosis(t *testing.T) {
+	h := &Handler{}
+	h.SetLogReader(func(_ context.Context, unit string) (string, error) {
+		if unit != "demo.service" {
+			t.Fatalf("wrong journal: %s", unit)
+		}
+		return "unrelated entry\nERROR password=hidden connection refused\n", nil
+	})
+	logs, status := h.serviceLogEvidence(context.Background(), "demo.service", "error")
+	if status != "retrieved" || !strings.Contains(logs, "connection refused") ||
+		strings.Contains(logs, "hidden") || strings.Contains(logs, "unrelated") {
+		t.Fatalf("unexpected journal evidence %q %s", logs, status)
+	}
+	h.SetDiagnosisWithModel(func(_ context.Context, prompt string, _ map[string]any, model, effort string) (string, error) {
+		if !strings.Contains(prompt, "connection refused") || strings.Contains(prompt, "hidden") {
+			t.Fatal("diagnosis did not receive filtered and redacted logs")
+		}
+		return `{"unit":"demo.service","action":"observe","diagnosis":"Check the upstream service."}`, nil
+	})
+	_, err := h.diagnoseService(context.Background(), platform.ServiceDiagnostic{Service: platform.Service{Name: "demo.service"}}, logs, status, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+}

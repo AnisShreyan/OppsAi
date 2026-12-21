@@ -8,9 +8,13 @@ export function issue(item: Service) {
 	return ['failed', 'dead', 'exited', 'blocked', 'zombie', 'stopped'].includes(item.status);
 }
 
+export function processKeyFor(item: Service) {
+	return encodeURIComponent(JSON.stringify([item.kind, item.name, item.kind === 'process' ? item.pid : null]));
+}
+
 // Inventory enriches a row, but only the management list can enable controls.
 export function processes(services: Service[], inventory: InventoryItem[]) {
-	const key = (s: Service) => JSON.stringify([s.kind, s.name, s.kind === 'process' ? s.pid : null]);
+	const key = processKeyFor;
 	const rows = new Map<string, InventoryItem>();
 	for (const item of inventory) rows.set(key(item), { ...item, manageable: false });
 	for (const service of services) {

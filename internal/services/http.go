@@ -52,7 +52,7 @@ func (h *Handler) logs(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, err)
 		return
 	}
-	write(w, http.StatusOK, map[string]string{"logs": redact(result)})
+	write(w, http.StatusOK, map[string]string{"logs": RedactLogs(result)})
 }
 
 func (h *Handler) change(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +112,8 @@ var logSecrets = []*regexp.Regexp{
 	regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/@\s]+:[^/@\s]+@`),
 }
 
-func redact(logs string) string {
+// RedactLogs removes common credential formats from service log evidence.
+func RedactLogs(logs string) string {
 	for _, pattern := range logSecrets {
 		logs = pattern.ReplaceAllString(logs, "[redacted]")
 	}
