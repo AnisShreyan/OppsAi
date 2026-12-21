@@ -610,3 +610,14 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. The browser regression checks that a failed repair deployment offers a new proposal with the latest error in its prompt.
 - Prepared the alpha.8 workflow and updater. Bash syntax, Python syntax, and `git diff --check` passed. The workflow gates publication on disposable AMD64 and ARM64 upgrade and repair checks. Those jobs have not run because HTTPS push requires GitHub credentials.
+
+### Process repair workbench
+
+- Added the dashboard route `#process-repair`, linked as **Fix with AI** under Processes. It lists detected issues without the overview limit and supports searching and filtering. The page shows incident evidence, opens service logs for operator review, and renders model and reasoning selection, plan review, restart approval, and verification inline.
+- Reused the existing authenticated service diagnosis and recovery endpoints. Codex receives structured agent observations. The workbench does not send raw logs to the provider or build a new vector index.
+- `git diff --check` passed. No application tests or live restarts were run.
+
+### Alpha.9 release candidate
+
+- `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. The browser regression verifies navigation into the workbench, evidence, model and effort selection, observe-only and expired plans.
+- Alpha.9 workflow includes the data-preserving upgrade and actual recovery checks on disposable AMD64 and ARM64 runners.

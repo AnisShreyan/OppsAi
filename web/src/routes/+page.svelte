@@ -39,6 +39,7 @@
 		terminal: 'Terminal',
 		files: 'Files',
 		incidents: 'Incidents',
+		'process-repair': 'Process repair',
 		monitoring: 'Monitoring',
 		settings: 'Settings',
 		activity: 'Activity'
@@ -46,6 +47,7 @@
 	type View = (typeof nav)[number]['id'] | keyof typeof secondary;
 	let host = $state('');
 	let brief = $state<string>();
+	let repairUnit = $state<string>();
 	let page = $state<View>('overview');
 	let session = $state<Session>();
 	let username = $state('');
@@ -72,7 +74,7 @@
 	let generation = 0;
 	let aiRequest = 0;
 	let editorDirty = $state(false);
-	const group = $derived(page === 'files' ? 'projects' : page === 'incidents' || page === 'monitoring' ? 'processes' : page);
+	const group = $derived(page === 'files' ? 'projects' : page === 'incidents' || page === 'monitoring' || page === 'process-repair' ? 'processes' : page);
 	const title = $derived(nav.find((item) => item.id === page)?.label ?? secondary[page as keyof typeof secondary]);
 	const initials = $derived(
 		(
@@ -105,6 +107,11 @@
 		requestAnimationFrame(() => document.getElementById('question')?.focus());
 	}
 
+	function openProcessRepair(unit: string) {
+		repairUnit = unit;
+		window.location.hash = 'process-repair';
+	}
+
 	function syncPage() {
 		const id = window.location.hash.slice(1);
 		const next =
@@ -121,6 +128,7 @@
 		if (assistant) closeAssistant();
 		window.scrollTo(0, 0);
 		if (page !== 'projects') brief = undefined;
+		if (page !== 'process-repair') repairUnit = undefined;
 		accountMenu = false;
 	}
 
@@ -467,9 +475,9 @@
 		{/if}
 		{#if group === 'processes'}
 			<div class="tab-strip">
-				{#each ['processes', 'incidents', 'monitoring'] as section}
-					<a href={'#' + section} aria-current={page === section ? 'page' : undefined}>
-						{section[0].toUpperCase() + section.slice(1)}
+				{#each [{ id: 'processes', label: 'Processes' }, { id: 'process-repair', label: 'Fix with AI' }, { id: 'incidents', label: 'Incidents' }, { id: 'monitoring', label: 'Monitoring' }] as section}
+					<a href={'#' + section.id} aria-current={page === section.id ? 'page' : undefined}>
+						{section.label}
 					</a>
 				{/each}
 			</div>
@@ -505,7 +513,8 @@
 			/>
 		{:else if page === 'terminal'}<Terminal />
 		{:else if page === 'files'}<Files onassist={assist} ondirty={(dirty) => (editorDirty = dirty)} />
-		{:else if page === 'processes'}<Services onassist={assist} aiConnected={!!status?.connected} />
+		{:else if page === 'processes'}<Services onassist={assist} aiConnected={!!status?.connected} onrepair={openProcessRepair} />
+		{:else if page === 'process-repair'}<Services workbench issuesOnly initialUnit={repairUnit} onassist={assist} aiConnected={!!status?.connected} />
 		{:else if page === 'monitoring'}<Overview monitoring />
 		{:else if page === 'activity'}<ActivityLog />
 		{:else if page === 'incidents'}<Incidents onassist={assist} aiConnected={status?.connected === true} />

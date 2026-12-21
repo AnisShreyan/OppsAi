@@ -4,7 +4,7 @@
 	import Button from './ui/button.svelte';
 	import Dialog from './ui/dialog.svelte';
 
-	let { diagnose = false, incident, aiConnected, onclose, onverified }: { diagnose?: boolean; incident: Pick<Incident, 'id' | 'service'>; aiConnected: boolean; onclose: () => void; onverified: () => void } = $props();
+	let { diagnose = false, inline = false, incident, aiConnected, onclose, onverified }: { diagnose?: boolean; inline?: boolean; incident: Pick<Incident, 'id' | 'service'>; aiConnected: boolean; onclose: () => void; onverified: () => void } = $props();
 
 	type Plan = {
 		id: string;
@@ -121,9 +121,9 @@
 	}
 </script>
 
-<Dialog open title="Review service restart" {onclose} locked={approving}>
+{#snippet recovery()}
 	{#if choosingModel}
-		<p>Choose how Codex should diagnose <strong>{incident.service}</strong>. Any restart requires separate approval.</p>
+		<p>Choose how Codex should diagnose <strong>{incident.service}</strong>. Codex retrieves the current unit state and exit result through the management agent. Any restart requires separate approval.</p>
 		{#if modelError}<p role="alert">{modelError}</p>{/if}
 		<label>Codex model
 			<select bind:value={model} onchange={() => (effort = '')} disabled={loadingModels}>
@@ -196,4 +196,15 @@
 			<Button onclick={() => review()}>Review manual restart</Button>
 		</div>
 	{/if}
-</Dialog>
+{/snippet}
+
+{#if inline}
+	<section class="card form" aria-label="Service recovery">
+		<h3>Recovery plan for {incident.service}</h3>
+		{@render recovery()}
+	</section>
+{:else}
+	<Dialog open title="Review service restart" {onclose} locked={approving}>
+		{@render recovery()}
+	</Dialog>
+{/if}
