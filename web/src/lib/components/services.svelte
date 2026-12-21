@@ -13,11 +13,17 @@
 		onassist,
 		compact = false,
 		issuesOnly = false,
+		workbench = false,
+		initialUnit,
+		onrepair,
 		aiConnected
 	}: {
 		onassist: (prompt: string) => void;
 		compact?: boolean;
 		issuesOnly?: boolean;
+		workbench?: boolean;
+		initialUnit?: string;
+		onrepair?: (unit: string) => void;
 		aiConnected: boolean;
 	} = $props();
 	let services = $state<InventoryItem[]>([]);
@@ -27,7 +33,11 @@
 	let recoveryError = $state('');
 
 	async function startRecovery(service: InventoryItem) {
-		if (preparingRecovery) return;
+		if (preparingRecovery || reviewing) return;
+		if (!workbench && onrepair) {
+			onrepair(service.name);
+			return;
+		}
 		recoveryError = '';
 		preparingRecovery = true;
 		try {
@@ -58,7 +68,7 @@
 			? (issuesOnly ? problems : services).slice(0, 6)
 			: services.filter(
 					(s) =>
-						(!scope ||
+						(!issuesOnly || issue(s)) && (!scope ||
 							scope === s.kind ||
 							scope === s.status ||
 							(scope === 'running' && running(s)) ||
@@ -95,7 +105,12 @@
 	}
 
 	onMount(() => {
-		void load();
+		void load().then(() => {
+			if (!workbench || !initialUnit || !aiConnected) return;
+			const unit = services.find((entry) => entry.name === initialUnit && entry.kind === 'systemd' && entry.manageable && entry.status === 'failed');
+			if (unit) void startRecovery(unit);
+			else recoveryError = 'The selected service is no longer reported as a failed manageable unit.';
+		});
 		const timer = setInterval(() => {
 			if (!document.hidden && !loading && !selected && !reviewing && !busy) void load();
 		}, 30000);
@@ -146,10 +161,16 @@
 	}
 </script>
 
+{#if workbench}
+	<section class="card">
+		<h3>Investigate and repair process issues</h3>
+		<p class="muted">Select an issue to inspect its status and available logs. For a failed managed service, choose a Codex model and reasoning effort, generate a plan from current service evidence, then approve and verify any restart.</p>
+	</section>
+{/if}
 <section class="card processes" class:issues={issuesOnly}>
 	<div class="bar head">
 		<h3>
-			{issuesOnly ? 'Process health' : 'Processes'}
+			{workbench ? 'Detected issues' : issuesOnly ? 'Process health' : 'Processes'}
 			{#if problems.length}<span class="tag warn">{problems.length} {problems.length === 1 ? 'issue' : 'issues'}</span>{/if}
 		</h3>
 		{#if compact}<a class="link" href="#processes">
@@ -221,9 +242,11 @@
 							{#if !issuesOnly}<td>{service.pid || '—'}</td><td class="ports">{service.ports?.join(', ') || '—'}</td>{/if}
 							<td>
 								{#if canRepair}
-									<Button class="fix" disabled={preparingRecovery} onclick={() => aiConnected ? startRecovery(service) : (recoveryError = 'Connect Codex in the AI settings, then retry service recovery.')}>
+									<Button class="fix" disabled={preparingRecovery || (workbench && !!reviewing)} onclick={() => aiConnected ? startRecovery(service) : (recoveryError = 'Connect Codex in the AI settings, then retry service recovery.')}>
 										<Sparkles size={16} />Fix with AI
 									</Button>
+								{:else if workbench}
+									<span class="muted">Inspection only</span>
 								{:else if issue(service)}
 									<Button onclick={() => onassist('Diagnose ' + service.name + '. Current status: ' + service.status + '. Ask for redacted logs if needed.')}>
 										<Sparkles size={16} />Diagnose with AI
@@ -244,7 +267,20 @@
 {#if recoveryError}<p class="inline-error" role="alert">{recoveryError}</p>{/if}
 
 {#if reviewing}
+	{#if workbench}
+		{@const incident = incidents.find((entry) => entry.id === reviewing?.id)}
+		<section class="card" aria-label="Retrieved service evidence">
+			<h3>Retrieved service evidence</h3>
+			<p>{incident?.summary || 'The management agent reported the unit as failed.'}</p>
+			<Button onclick={() => {
+				const unit = services.find((entry) => entry.name === reviewing?.service && entry.kind === 'systemd');
+				if (unit) void select(unit, 'logs');
+			}}>Inspect service logs</Button>
+			<p class="muted">Logs are available for your review. The AI diagnosis uses the agent’s structured service state.</p>
+		</section>
+	{/if}
 	<Recovery
+		inline={workbench}
 		incident={reviewing}
 		{aiConnected}
 		diagnose

@@ -577,6 +577,8 @@ test('limits managed AI recovery to a matching unit, handles observe-only and ex
 	await page.getByLabel('Reasoning effort').selectOption('low');
 	await button(page, 'Generate recovery plan').click();
 	await visible(page.getByText('Recommended action is to observe the service.'));
+	assert.match(page.url(), /#process-repair$/);
+	await visible(heading(page, 'Retrieved service evidence'));
 	assert.equal(await button(page,'Approve restart').count(),0);
 	await button(page,'Close').click();
 	await button(page.getByRole('row').filter({ hasText: unit.name }), 'Fix with AI').click();
@@ -589,7 +591,7 @@ test('limits managed AI recovery to a matching unit, handles observe-only and ex
 	await page.getByLabel('Search processes').fill('7777');
 	assert.equal(await page.getByRole('row').count(),2);
 	assert.equal(await button(page,'Fix with AI').count(),0);
-	assert.equal(await button(page,'Diagnose with AI').count(),1);
+	await visible(page.getByText('Inspection only', { exact: true }));
 	const posts = requests.filter(req => req.key.startsWith('POST '));
 	assert.equal(posts.length,2);
 	for (const req of posts) {
