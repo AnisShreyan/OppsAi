@@ -49,3 +49,18 @@ func TestValidateStaticOriginLoopbackAndHTTPS(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedProjectOriginRequiresExplicitHTTPS(t *testing.T) {
+	cfg := Config{Listen: "127.0.0.1:8088", Origin: "https://panel.example.com", Database: "/tmp/db", Workspace: "/tmp/workspace", AgentSocket: "/tmp/agent.sock", StaticListen: "127.0.0.1:18089", StaticOrigin: "https://panel.example.com"}
+	if cfg.Validate() == nil {
+		t.Fatal("shared origin enabled implicitly")
+	}
+	cfg.SharedProjectOrigin = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.StaticOrigin = "https://other.example.com"
+	if cfg.Validate() == nil {
+		t.Fatal("mismatched shared origin allowed")
+	}
+}

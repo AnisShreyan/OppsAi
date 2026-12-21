@@ -31,6 +31,19 @@ func (h Handler) Static(dashboardOrigin string) http.Handler {
 			return
 		}
 		if strings.EqualFold(r.Host, origin.Host) {
+			if h.SharedOrigin {
+				sharedProjectHeaders(w.Header())
+				if r.Header.Get("Upgrade") != "" {
+					http.Error(w, "protocol upgrades are unavailable on shared project hosting", http.StatusBadRequest)
+					return
+				}
+				if r.Method == http.MethodOptions && r.Header.Get("Origin") == "null" && strings.HasPrefix(r.URL.Path, "/p/") {
+					w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+					w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+			}
 			if !strings.HasPrefix(r.URL.Path, "/p/") {
 				http.NotFound(w, r)
 				return
@@ -104,7 +117,19 @@ func (h Handler) servePublishedWorkload(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "project unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	proxyWorkload(w, r, transport, result.Port, scheme, prefix)
+	proxyWorkload(w, r, transport, result.Port, scheme, prefix, h.SharedOrigin && prefix != "")
+}
+
+// An opaque sandboxed document cannot access dashboard storage, authenticated
+// responses or service workers. Same-origin permissions must never be enabled.
+const sharedProjectPolicy = "sandbox allow-scripts allow-forms; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+func sharedProjectHeaders(headers http.Header) {
+	headers.Set("Content-Security-Policy", sharedProjectPolicy)
+	headers.Set("X-Content-Type-Options", "nosniff")
+	headers.Set("Referrer-Policy", "no-referrer")
+	headers.Set("Cache-Control", "no-store")
+	headers.Set("Access-Control-Allow-Origin", "null")
 }
 
 const previewPolicy = "sandbox; default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; media-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -192,6 +217,8 @@ func (h Handler) serveSnapshot(w http.ResponseWriter, r *http.Request, id, name 
 	headers := w.Header()
 	if preview {
 		headers.Set("Content-Security-Policy", previewPolicy)
+	} else if h.SharedOrigin {
+		sharedProjectHeaders(headers)
 	} else {
 		headers.Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
 	}

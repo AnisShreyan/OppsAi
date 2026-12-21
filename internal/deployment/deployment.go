@@ -38,6 +38,7 @@ type Handler struct {
 	Workspace         string
 	StateDir          string
 	Origin            string
+	SharedOrigin      bool
 	Audit             audit.Store
 	Workloads         platform.WorkloadManager
 	ExcludedListeners []string
@@ -117,7 +118,7 @@ func (h Handler) Validate(dashboardOrigin string) error {
 	if net.ParseIP(dashboardHost) == nil && !dnsHostname(dashboardHost) {
 		return errUnavailable
 	}
-	if origin.Scheme == "https" && strings.EqualFold(dashboardHost, origin.Hostname()) {
+	if origin.Scheme == "https" && strings.EqualFold(dashboardHost, origin.Hostname()) && !(h.SharedOrigin && h.Origin == dashboardOrigin) {
 		return errUnavailable
 	}
 	if origin.Scheme == "http" && strings.EqualFold(dashboard.Host, origin.Host) {

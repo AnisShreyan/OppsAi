@@ -32,6 +32,18 @@ installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/54b1
 
 ---
 
+## Publish projects on your existing HTTPS dashboard
+
+Update a managed alpha or documented source-build installation with one command. Pause project writes and take a VPS snapshot before updating.
+
+```bash
+update=$(curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.3/update-alpha.sh) && sudo bash -c "$update" oppsai
+```
+
+The updater backs up the database, workspace and settings, switches to alpha.3, then adds a managed Nginx location on the existing dashboard certificate. Existing and future verified projects receive links such as `https://oppsai2.anis.ink/p/PROJECT_ID/`. No extra domain or DNS record is required.
+
+Shared hosting isolates project documents using an opaque browser sandbox. It strips dashboard cookies and authorization headers from project requests and strips upstream cookies and sensitive response headers. Browser scripts, anonymous API requests and forms can run. Apps must honor their URL prefix. Browser storage, authenticated cookies, service workers, protocol upgrades and popups are restricted. Use a separate projects hostname for applications that need those capabilities.
+
 ## Publish project links through Nginx
 
 On current source builds, the project listener serves verified static sites and running workloads at `https://projects.example.com/p/PROJECT_ID/`. Point a separate projects DNS hostname to the VPS, with ports 80 and 443 reachable. The guided installer derives `projects.<dashboard-hostname>` automatically after configuring dashboard HTTPS, or reuses the configured public project hostname. For example, dashboard `panel.example.com` uses `projects.panel.example.com`. Create the corresponding DNS record at your DNS provider or use an existing wildcard record.

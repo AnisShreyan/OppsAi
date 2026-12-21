@@ -36,7 +36,7 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 		return err == nil
 	}, auditStore.Record)
 	stateDir := filepath.Dir(cfg.Database)
-	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, Audit: auditStore, Workloads: client,
+	deploymentHandler := deployment.Handler{DB: db, Workspace: cfg.Workspace, StateDir: stateDir, Origin: cfg.StaticOrigin, SharedOrigin: cfg.SharedProjectOrigin, Audit: auditStore, Workloads: client,
 		ExcludedListeners: []string{cfg.Listen, cfg.StaticListen, cfg.ProjectListen},
 	}
 	deploymentHandler.Init()

@@ -539,3 +539,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - Added a guided reset that verifies the signed package before archiving managed configuration, database, workspace, service and proxy configuration, and releases. Retains the managed marker and service accounts for safe reinitialization. Stops dedicated Podman workloads when the socket is available. Retains certificates and installed host packages.
 - `bash -n scripts/get-oppsai.sh` and `git diff --check` passed. Live reset has not been attempted on the user VPS because no authenticated SSH target is available.
+
+### Shared HTTPS dashboard project routing
+
+- Explicit sharedProjectOrigin setting permits the same dashboard HTTPS origin on a separate loopback project listener. Opaque CSP sandbox, stripped cookies and authorization, response-header allowlist, and blocked protocol upgrades protect the dashboard origin. Guided Nginx setup adds a managed /p/ location using the existing dashboard hostname and TLS certificate. Retains configuration backup and rolls back on failed health or sandbox probe.
+- npm ci/check/build, go test -tags frontend ./..., go vet -tags frontend ./..., bash syntax checks and git diff --check passed. Linux ARM64 Docker deployment test verified shared static and proxied workload routing, credential stripping and response sandbox policy. Alpha.3 workflow builds both packages and tests real upgrades and HTTPS Nginx activation on disposable native runners.

@@ -249,6 +249,15 @@ func TestLoopbackStaticOriginAndAutoDeploy(t *testing.T) {
 	// Subdomain routing reverse-proxies dynamic workloads and enforces ExcludedListeners.
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Set-Cookie", "oppsai_session=attacker")
+		w.Header().Set("Clear-Site-Data", `"cookies"`)
+		w.Header().Set("X-Accel-Redirect", "/api/session")
+		w.Header().Set("Content-Security-Policy", "sandbox allow-same-origin")
+		w.Header().Set("X-Forwarded-Cookie", r.Header.Get("Cookie"))
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		_, _ = w.Write([]byte(`{"path":"` + r.URL.Path + `","host":"` + r.Header.Get("X-Forwarded-Host") + `"}`))
 	}))
 	defer backend.Close()
@@ -286,6 +295,27 @@ func TestLoopbackStaticOriginAndAutoDeploy(t *testing.T) {
 	if publicStatic.Code != http.StatusOK || !strings.Contains(publicStatic.Body.String(), "Live cat site") {
 		t.Fatalf("public static project: %d %s", publicStatic.Code, publicStatic.Body.String())
 	}
+	h.Origin = "https://dashboard.example.test"
+	h.SharedOrigin = true
+	shared := h.Static(h.Origin)
+	req := httptest.NewRequest(http.MethodGet, "https://dashboard.example.test/p/SVC01UPPER/api/health", nil)
+	req.Header.Set("Cookie", "oppsai_session=private")
+	req.Header.Set("Authorization", "Bearer private")
+	rec = httptest.NewRecorder()
+	shared.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Security-Policy") != sharedProjectPolicy {
+		t.Fatalf("shared project proxy: %d %v", rec.Code, rec.Header())
+	}
+	for _, header := range []string{"Set-Cookie", "Clear-Site-Data", "X-Accel-Redirect", "X-Forwarded-Cookie"} {
+		if rec.Header().Get(header) != "" {
+			t.Fatalf("unsafe response header %s", header)
+		}
+	}
+	sharedStatic := assetRequest(shared, "dashboard.example.test", http.MethodGet, "/p/"+projectID+"/")
+	if sharedStatic.Code != http.StatusOK || sharedStatic.Header().Get("Content-Security-Policy") != sharedProjectPolicy {
+		t.Fatalf("shared static site: %d %v", sharedStatic.Code, sharedStatic.Header())
+	}
+	h.SharedOrigin = false
 	h.Origin = "http://localhost:18089"
 	h.ExcludedListeners = []string{"127.0.0.1:" + strconv.Itoa(backendPort)}
 	if code := assetRequest(h.Static("http://127.0.0.1:18088"), "svc01upper.localhost:18089", http.MethodGet, "/").Code; code != http.StatusServiceUnavailable {

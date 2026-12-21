@@ -185,7 +185,7 @@ existing_release() {
     local target
     target=$(readlink -- "$lib_dir/current")
     current_version=${target#releases/}
-    [[ $target == "releases/$current_version" ]] && version_valid "$current_version" ||
+    [[ $target == "releases/$current_version" ]] && { version_valid "$current_version" || [[ $mode == update && $current_version =~ ^git-[0-9a-f]{7,40}-[0-9]{14}$ ]]; } ||
       fail 'Existing release pointer is invalid.'
     require_root_directory "$lib_dir/$target"
     for member in "${release_members[@]}"; do
@@ -407,8 +407,10 @@ main() {
   if [[ $mode == update ]]; then
     [[ -n $current_version ]] || fail 'Install OppsAi before updating.'
     local candidate=${version#v} previous=${current_version#v} prerelease_marker='~'
-    dpkg --compare-versions "${candidate/-/$prerelease_marker}" gt "${previous/-/$prerelease_marker}" ||
-      fail "Choose a version newer than $current_version."
+    if [[ $current_version != git-* ]]; then
+      dpkg --compare-versions "${candidate/-/$prerelease_marker}" gt "${previous/-/$prerelease_marker}" ||
+        fail "Choose a version newer than $current_version."
+    fi
   elif [[ -n $current_version ]]; then
     if [[ $mode == version && $version != "$current_version" ]]; then
       fail "OppsAi $current_version is installed. Use --update to change versions."

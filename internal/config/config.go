@@ -29,6 +29,7 @@ type Config struct {
 	AutoRestartUnits        []string `json:"autoRestartUnits,omitempty"`
 	CodexBinary             string   `json:"codexBinary,omitempty"`
 	StaticListen            string   `json:"staticListen,omitempty"`
+	SharedProjectOrigin     bool     `json:"sharedProjectOrigin,omitempty"`
 	StaticOrigin            string   `json:"staticOrigin,omitempty"`
 	ProjectListen           string   `json:"projectListen,omitempty"`
 	ProjectDomainSuffix     string   `json:"projectDomainSuffix,omitempty"`
@@ -67,6 +68,9 @@ func (c Config) Validate() error {
 		(origin.Scheme != "https" && (origin.Scheme != "http" || !net.ParseIP(origin.Hostname()).IsLoopback())) {
 		return fmt.Errorf("origin must be an HTTPS origin or HTTP on an explicit loopback IP")
 	}
+	if c.SharedProjectOrigin && (c.StaticOrigin != c.Origin || origin.Scheme != "https") {
+		return fmt.Errorf("shared project hosting requires the dashboard HTTPS origin")
+	}
 	if c.StaticOrigin != "" || c.StaticListen != "" {
 		staticOrigin, err := url.Parse(c.StaticOrigin)
 		loopbackStatic := err == nil && staticOrigin.Scheme == "http" &&
@@ -74,7 +78,8 @@ func (c Config) Validate() error {
 				(net.ParseIP(staticOrigin.Hostname()) != nil && net.ParseIP(staticOrigin.Hostname()).IsLoopback())) &&
 			staticOrigin.Port() != "" && !strings.EqualFold(staticOrigin.Host, origin.Host)
 		httpsStatic := err == nil && staticOrigin.Scheme == "https" && staticOrigin.Hostname() != "" &&
-			!strings.EqualFold(staticOrigin.Hostname(), origin.Hostname())
+			(!strings.EqualFold(staticOrigin.Hostname(), origin.Hostname()) ||
+				(c.SharedProjectOrigin && staticOrigin.Host == origin.Host && origin.Scheme == "https"))
 		if !loopbackAddress(c.StaticListen) || c.StaticListen == c.Listen || (!httpsStatic && !loopbackStatic) ||
 			staticOrigin.User != nil || staticOrigin.Path != "" || staticOrigin.RawQuery != "" ||
 			staticOrigin.ForceQuery || staticOrigin.Fragment != "" {
