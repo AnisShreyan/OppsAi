@@ -605,3 +605,8 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 - Project repair now includes the displayed deployment failure report and can start a revised proposal when the approved repair fails deployment. The operator still selects the model and reasoning effort before generation.
 - The managed-service repair button reports a missing Codex connection in place instead of opening chat. The existing typed restart and verification flow remains the execution path.
 - `git diff --check` passed. Application tests were not run.
+
+### Alpha.8 release candidate
+
+- `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run build`, `npm --prefix web test` (24 passed), `go test -tags frontend ./...`, and `go vet -tags frontend ./...` passed. The browser regression checks that a failed repair deployment offers a new proposal with the latest error in its prompt.
+- Prepared the alpha.8 workflow and updater. Bash syntax, Python syntax, and `git diff --check` passed. The workflow gates publication on disposable AMD64 and ARM64 upgrade and repair checks. Those jobs have not run because HTTPS push requires GitHub credentials.

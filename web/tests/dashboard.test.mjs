@@ -795,11 +795,13 @@ test('queued Podman deployment publishes a main-domain link without reopening th
 test('Fix with AI reviews model settings before generating a project repair proposal', async (t) => {
 	const project = { id: 'crashed', name: 'Crashed API', path: 'crashed', runtime: 'node', createdAt: stamp };
 	let repaired = false;
+	let job = { status: 'idle' };
 	const { page, requests } = await dashboard(t, {
 		'GET /api/projects': () => json([project]),
 		'GET /api/projects/crashed': () => json(project),
 		'GET /api/projects/crashed/deployment': () => json({ active: 'release', running: repaired, verified: repaired }),
-		'GET /api/projects/capabilities': () => json({ ai: true, workloads: true }),
+		'GET /api/projects/capabilities': () => json({ ai: true, workloads: true, deploymentJobs: true }),
+		'GET /api/projects/crashed/deployment/job': () => json(job),
 		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' }),
 		'GET /api/ai/models': () => json([]),
 		'POST /api/projects/crashed/build': () => json({
@@ -808,6 +810,7 @@ test('Fix with AI reviews model settings before generating a project repair prop
 		}),
 		'POST /api/projects/crashed/build/apply': ({ body }) => {
 			repaired = JSON.parse(body).files[0].content.includes('node server.js');
+			job = { status: 'queued' };
 			return json({ applied: 1, runtime: 'node', deploymentQueued: true });
 		}
 	});
@@ -823,6 +826,10 @@ test('Fix with AI reviews model settings before generating a project repair prop
 	await button(page, 'Apply repair').click();
 	await visible(page.getByText('Deployment queued…', { exact: true }));
 	assert.equal(repaired, true);
+	job = { status: 'failed', message: 'The startup command could not find server.js' };
+	await button(page, 'Revise repair with AI').click();
+	assert.match(await page.getByRole('textbox', { name: 'What should Codex build or modify?' }).inputValue(),
+		/startup command could not find server\.js/);
 });
 
 test('Diagnose with AI drafts advisory help for a crashed service without an incident', async (t) => {

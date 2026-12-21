@@ -1,0 +1,100 @@
+name: Verify and publish alpha.8
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/alpha-eight.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Build and sign both test packages
+        run: |
+          set -euo pipefail
+          npm --prefix web ci
+          npm --prefix web run check
+          npm --prefix web run build
+          npm --prefix web test
+          go test -tags frontend ./...
+          go vet -tags frontend ./...
+          bash scripts/package-local.sh v0.1.0-alpha.8
+          digest=$(sha256sum dist/oppsai_0.1.0-alpha.8_linux_test.tar.gz | cut -d' ' -f1)
+          sed "s/ARCHIVE_DIGEST/$digest/" scripts/update-alpha-eight.sh > dist/update-alpha.sh
+          bash -n dist/update-alpha.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alpha-eight
+          path: |
+            dist/oppsai_0.1.0-alpha.8_linux_test.tar.gz
+            dist/update-alpha.sh
+  upgrade:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: alpha-eight
+          path: candidate
+      - name: Exercise actual alpha through alpha.8
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/base"
+          tar -xzf downloads/oppsai_0.1.0-alpha_linux_test.tar.gz --strip-components=1 -C "$RUNNER_TEMP/base"
+          sudo chmod go-w /usr/local/bin
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.2/oppsai_0.1.0-alpha.2_linux_test.tar.gz -o "$RUNNER_TEMP/alpha-two.tar.gz"
+          echo "fec8cd4f96d2ad80bc385cbd1beb641f919382f8a2d8fd0387ca3be03540dc6e  $RUNNER_TEMP/alpha-two.tar.gz" | sha256sum -c -
+          sed 's/ARCHIVE_DIGEST/fec8cd4f96d2ad80bc385cbd1beb641f919382f8a2d8fd0387ca3be03540dc6e/' scripts/update-alpha-two.sh > "$RUNNER_TEMP/update-two.sh"
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.3/oppsai_0.1.0-alpha.3_linux_test.tar.gz -o "$RUNNER_TEMP/alpha-three.tar.gz"
+          echo "daadf009318e2795f03b65e2a1e8f354f83dbce2f5d171206025dad0ff7044be  $RUNNER_TEMP/alpha-three.tar.gz" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.3/update-alpha.sh -o "$RUNNER_TEMP/update-three.sh"
+          echo "a103bddace82ca57cdf1f8055c90c4e35dd5e09d79bf8e738f161395921d33d9  $RUNNER_TEMP/update-three.sh" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.4/oppsai_0.1.0-alpha.4_linux_test.tar.gz -o "$RUNNER_TEMP/alpha-four.tar.gz"
+          echo "5acaa1685c9113bad54c7523751d75810ea2e1ec5f3f3e35f583d9f69b0a3f66  $RUNNER_TEMP/alpha-four.tar.gz" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.4/update-alpha.sh -o "$RUNNER_TEMP/update-four.sh"
+          echo "5a24f4039d99ab37181d68712c0e6b4f37cb56f272cd3ca363a3cc1589d58b33  $RUNNER_TEMP/update-four.sh" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.5/oppsai_0.1.0-alpha.5_linux_test.tar.gz -o "$RUNNER_TEMP/alpha-five.tar.gz"
+          echo "a13a9b5707fd5cb642bbc8f2f9db37005d69210aaf2ca9bc28759177be8a1fc3  $RUNNER_TEMP/alpha-five.tar.gz" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.5/update-alpha.sh -o "$RUNNER_TEMP/update-five.sh"
+          echo "9c279a8022d4d6bed599f76f243aeb9a4da7106b99e6dbbcbc3bc68f01a9a287  $RUNNER_TEMP/update-five.sh" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.6/oppsai_0.1.0-alpha.6_linux_test.tar.gz -o "$RUNNER_TEMP/alpha-six.tar.gz"
+          echo "7350bd54d78184585bd7a9cfafa7dea6a9334d85d2b735fd096f0b101b39e845  $RUNNER_TEMP/alpha-six.tar.gz" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.6/update-alpha.sh -o "$RUNNER_TEMP/update-six.sh"
+          echo "564b9f88e2bdeabc8534924d2cde6d1151eef6122f158180fbf988e1553c4b20  $RUNNER_TEMP/update-six.sh" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.7/oppsai_0.1.0-alpha.7_linux_test.tar.gz -o "$RUNNER_TEMP/alpha-seven.tar.gz"
+          echo "a39dee77946fb14d370c227adbe988ec21ef91f9486bc3e4dd4d76ab006870bd  $RUNNER_TEMP/alpha-seven.tar.gz" | sha256sum -c -
+          curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.7/update-alpha.sh -o "$RUNNER_TEMP/update-seven.sh"
+          echo "c3eb3094563c671ae44b11655c84655d809bc1ae7888c017526d93e9111bc242  $RUNNER_TEMP/update-seven.sh" | sha256sum -c -
+          sudo env OPPSAI_DISPOSABLE_TEST=1 python3 tests/alpha-eight-upgrade.py "$RUNNER_TEMP/base" candidate/update-alpha.sh candidate/oppsai_0.1.0-alpha.8_linux_test.tar.gz "$RUNNER_TEMP/update-two.sh" "$RUNNER_TEMP/alpha-two.tar.gz" "$RUNNER_TEMP/update-three.sh" "$RUNNER_TEMP/alpha-three.tar.gz" "$RUNNER_TEMP/update-four.sh" "$RUNNER_TEMP/alpha-four.tar.gz" "$RUNNER_TEMP/update-five.sh" "$RUNNER_TEMP/alpha-five.tar.gz" "$RUNNER_TEMP/update-six.sh" "$RUNNER_TEMP/alpha-six.tar.gz" "$RUNNER_TEMP/update-seven.sh" "$RUNNER_TEMP/alpha-seven.tar.gz"
+  release:
+    needs: upgrade
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: alpha-eight
+          path: candidate
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v0.1.0-alpha.8 candidate/oppsai_0.1.0-alpha.8_linux_test.tar.gz candidate/update-alpha.sh --target "$GITHUB_SHA" --prerelease --title 'OppsAi v0.1.0-alpha.8' --notes 'Uses the latest deployment failure to guide AI repair retries and keeps model and reasoning selection for project and service recovery. The in-place updater preserves data and settings.'
