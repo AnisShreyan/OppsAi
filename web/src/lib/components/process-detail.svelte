@@ -5,6 +5,7 @@
 	import { issue, recoveryTarget, running } from '../processes';
 	import Button from './ui/button.svelte';
 	import Recovery from './incident-recovery.svelte';
+	import ProcessFix from './process-fix.svelte';
 	import PodmanWorkerRepair from './podman-worker-repair.svelte';
 
 	let { item, incidents, aiConnected, onProjectRepair, refresh }: {
@@ -27,6 +28,7 @@
 	let notice = $state('');
 	let action = $state('');
 	let reviewing = $state(false);
+	let inRecovery = $state(false);
 	let loadingLogs = $state(false);
 	const matching = $derived(logs.split('\n').filter((line) => line && line.toLowerCase().includes(query.trim().toLowerCase())));
 	const excerpt = $derived(matching.slice(-60).join('\n').slice(-12000));
@@ -139,25 +141,18 @@
 				}}><Sparkles size={16} />Repair project with AI</Button>
 			</section>
 		{/if}
-		{#if aiConnected && item.kind === 'systemd' && !item.manageable && !showWorkerRepair}
-			<section class="card form">
-				<h3>Automatic repair unavailable</h3>
-				<p>OppsAi has inspection access to this unit. Running an approved catalog repair requires an explicitly managed service and a matching catalog entry.</p>
-			</section>
-		{/if}
-		{#if aiConnected && (!showWorkerRepair || item.manageable)}
+		{#if showWorkerRepair}
+			<ProcessFix {item} {aiConnected} {excerpt} blocked={pending || !!action || loadingLogs} onverified={() => void reload()} />
+		{:else if (canRepair || inRecovery) && aiConnected}
 			<Recovery inline diagnose
 				incident={recoveryTarget(item, incidents) ?? { id: '', service: item.name }}
-				{aiConnected} advisoryItem={canRepair ? undefined : item}
+				{aiConnected}
 				logQuery={query.trim()} {excerpt} blocked={pending || !!action || loadingLogs}
-				onreview={() => (reviewing = true)}
+				onreview={() => { reviewing = true; inRecovery = true; }}
 				onclose={() => (window.location.hash = 'processes')}
 				onverified={() => void reload()} />
-		{:else if !showWorkerRepair || item.manageable}
-			<section class="card form">
-				<h3>Diagnose with Codex</h3>
-				<a class="link" href="#codex"><Sparkles size={16} /> Connect Codex</a>
-			</section>
+		{:else}
+			<ProcessFix {item} {aiConnected} {excerpt} blocked={pending || !!action || loadingLogs} onverified={() => void reload()} />
 		{/if}
 	</div>
 </div>

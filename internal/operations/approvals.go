@@ -27,6 +27,7 @@ type Restart struct {
 	SessionID  string
 	IncidentID string
 	Unit       string
+	Action     string
 	Repair     int
 	ExpiresAt  time.Time
 }
@@ -47,6 +48,10 @@ func (a *Approvals) Issue(sessionID, incidentID, unit string, now time.Time) (Re
 }
 
 func (a *Approvals) IssueRepair(sessionID, incidentID, unit string, now time.Time, repair int) (Restart, error) {
+	return a.IssueAction(sessionID, incidentID, unit, "", now, repair)
+}
+
+func (a *Approvals) IssueAction(sessionID, incidentID, unit, action string, now time.Time, repair int) (Restart, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.prune(now)
@@ -55,7 +60,7 @@ func (a *Approvals) IssueRepair(sessionID, incidentID, unit string, now time.Tim
 		if pending.SessionID != sessionID {
 			continue
 		}
-		if pending.IncidentID == incidentID && pending.Unit == unit && pending.Repair == repair {
+		if pending.IncidentID == incidentID && pending.Unit == unit && pending.Action == action && pending.Repair == repair {
 			return pending, nil
 		}
 		count++
@@ -66,7 +71,7 @@ func (a *Approvals) IssueRepair(sessionID, incidentID, unit string, now time.Tim
 	if a.pending == nil {
 		a.pending = make(map[string]Restart)
 	}
-	result := Restart{ID: rand.Text(), SessionID: sessionID, IncidentID: incidentID, Unit: unit, Repair: repair, ExpiresAt: now.Add(expiration)}
+	result := Restart{ID: rand.Text(), SessionID: sessionID, IncidentID: incidentID, Unit: unit, Action: action, Repair: repair, ExpiresAt: now.Add(expiration)}
 	a.pending[result.ID] = result
 	return result, nil
 }

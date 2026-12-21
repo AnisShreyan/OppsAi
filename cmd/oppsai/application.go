@@ -20,6 +20,7 @@ import (
 	"github.com/AnisShreyan/OppsAi/internal/mcp"
 	"github.com/AnisShreyan/OppsAi/internal/monitoring"
 	"github.com/AnisShreyan/OppsAi/internal/projects"
+	"github.com/AnisShreyan/OppsAi/internal/rag"
 	"github.com/AnisShreyan/OppsAi/internal/recovery"
 	"github.com/AnisShreyan/OppsAi/internal/services"
 	"github.com/AnisShreyan/OppsAi/internal/terminal"
@@ -97,6 +98,22 @@ func application(cfg config.Config, authService *auth.Service, db *sql.DB) ([]ap
 	recoveryHandler.SetDiagnosisWithModel(provider.StructuredWithModel)
 	recoveryHandler.SetLogReader(client.Logs)
 	recoveryHandler.SetWorkerManager(client)
+	recoveryHandler.SetDB(db)
+	recoveryHandler.SetServiceManager(client)
+	recoveryHandler.SetInventory(client.Inventory)
+	recoveryHandler.SetEmbedding(cfg.EmbeddingAddress, cfg.EmbeddingModel)
+	recoveryHandler.SetWorkloadRunner(deploymentHandler.RunWorkloadAction)
+	recoveryHandler.SetProjectRAG(func(ctx context.Context, folder, query string) ([]rag.Chunk, error) {
+		res, err := projectHandler.RetrieveContext(ctx, folder, query)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]rag.Chunk, len(res.Chunks))
+		for i, ch := range res.Chunks {
+			out[i] = rag.Chunk{Path: ch.Path, StartLine: ch.StartLine, EndLine: ch.EndLine, Score: ch.Score, Snippet: ch.Snippet}
+		}
+		return out, nil
+	})
 	if err := recoveryHandler.LoadCatalog("/etc/oppsai/repair-catalog.json"); err != nil {
 		slog.Error("Repair catalog unavailable", "error", err)
 	}

@@ -1,5 +1,16 @@
 # Verification and progress
 
+## Universal process AI fix with hybrid RAG · 2026-12-22
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix web ci`, `npm --prefix web run check`, and `npm --prefix web run build` | Passed on macOS ARM64 (`svelte-check` found 0 errors and 0 warnings; `vite build` emitted `web/dist`). |
+| `npm --prefix web run test` (with loopback/browser access) | All 30 browser and protocol tests passed, including universal Fix with AI (`#processes` RAG retrieval, Codex model + effort selection, typed command preview, and approved verification) alongside catalog, Podman worker, and failed-unit recovery flows. |
+| `go test -count=1 -tags frontend ./...` (with loopback socket access) and `go vet -tags frontend ./...` | All Go packages passed (`internal/rag`, `internal/recovery`, `internal/operations`, `internal/projects`, `internal/deployment`, `cmd/oppsai`, `internal/ai`, `internal/api`, `internal/config`, `internal/database`, `internal/monitoring`, `internal/services`, `internal/ssl`, `internal/terminal`). Environment limit: macOS sandbox without loopback network bypass blocks `TestHTTPCheckLifecycle`, `TestPersistentHybridIndex`, and `TestProbeVerifiesCertificate`, and Linux systemd/container recovery actions remain verified by the CI Ubuntu `amd64`/`arm64` upgrade workflow (`.github/workflows/alpha-fifteen.yml`) rather than macOS localhost. |
+| `bash tests/installer-verification.sh`, `bash -n scripts/update-alpha-fifteen.sh`, and `python3 -m py_compile tests/alpha-fifteen-upgrade.py` | Passed syntax, signature, and installer bundle verification. |
+
+Added shared hybrid BM25 + vector RAG retrieval (`internal/rag`), authenticated universal process endpoints (`GET /api/recovery/process/rag`, `POST /api/recovery/process/diagnose`, `POST /api/recovery/process/{planId}/approve`), typed session-bound `Restart`/`Action` approvals (`internal/operations`), cross-source redacted evidence indexing (`internal/recovery`), and the universal `<ProcessFix>` panel (`web/src/lib/components/process-fix.svelte`) across all process kinds in `#processes`, plus the `v0.1.0-alpha.15` upgrade script, acceptance test, and release workflow.
+
 ## Automatic project deployment queue · 2026-12-21
 
 | Command or check | Result |

@@ -972,3 +972,58 @@ test('inspection-only Podman page offers worker repair without a conflicting war
 	await visible(page.getByText('The rootless Podman worker passed its API check.', { exact: true }));
 	assert.equal(requests.some(({ key }) => key.endsWith('/approve')), false);
 });
+
+test('universal Fix with AI runs RAG diagnosis, selects model and effort, and approves typed process recovery', async (t) => {
+	let containerStatus = 'exited';
+	const { page, requests } = await dashboard(t, {
+		'GET /api/services': () => json([]),
+		'GET /api/projects/inventory': () => json([
+			{ name: 'api-container', kind: 'podman', status: containerStatus, pid: containerStatus === 'running' ? 5120 : 0, projectPath: 'api-app', ports: ['127.0.0.1:4100'] }
+		]),
+		'GET /api/ai/status': () => json({ ...disconnected, connected: true, accountType: 'apiKey' }),
+		'GET /api/ai/models': () => json([{
+			id: 'gpt-5-codex', model: 'gpt-5-codex', displayName: 'GPT-5 Codex', isDefault: true,
+			defaultReasoningEffort: 'medium',
+			supportedReasoningEfforts: [
+				{ reasoningEffort: 'low', description: 'Quick' },
+				{ reasoningEffort: 'high', description: 'Thorough' }
+			]
+		}]),
+		'GET /api/recovery/process/rag': () => json({
+			searchMode: 'hybrid-local', indexedDocs: 4, totalBytes: 2048, totalChunks: 2, truncated: false, query: 'port',
+			chunks: [{ path: 'workload-logs.log', startLine: 1, endLine: 4, score: 0.91, snippet: 'ERROR EADDRINUSE port 8080' }],
+			capabilities: { manageableSystemd: false, canStart: false, canRestart: false, canCatalog: false, canWorkerRepair: false, canWorkload: true, projectId: 'api-id' }
+		}),
+		'POST /api/recovery/process/diagnose': () => json({
+			id: 'proc-plan-1', service: 'api-container', kind: 'podman', action: 'workload_restart', executable: true,
+			observedStatus: 'exited', diagnosis: 'Container exited after port bind conflict.',
+			risk: 'Restarts the container and verifies HTTP health.',
+			commands: ['oppsai workload restart api-id'], checkCommand: 'HTTP health verification on project container',
+			expiresAt: new Date(Date.now() + 60000).toISOString(), searchMode: 'hybrid-local', projectId: 'api-id',
+			ragChunks: [{ path: 'workload-logs.log', startLine: 1, endLine: 4, score: 0.91, snippet: 'ERROR EADDRINUSE port 8080' }]
+		}),
+		'POST /api/recovery/process/proc-plan-1/approve': () => {
+			containerStatus = 'running';
+			return json({ status: 'verified', service: 'api-container', observedStatus: 'running', verifiedAt: stamp, liveUrl: 'https://static.example.test/p/api-id/' });
+		}
+	});
+
+	await page.goto(origin + '/#processes');
+	await button(page, 'Inspect api-container').click();
+	await visible(heading(page, 'api-container'));
+	await visible(page.getByText('hybrid-local', { exact: true }));
+	await page.getByLabel('Search process RAG evidence').fill('port');
+	await button(page, 'Search RAG context').click();
+	await page.getByLabel('Reasoning effort').selectOption('high');
+	await page.getByLabel('What should Codex diagnose or fix? (optional)').fill('Restart failing API container');
+	await button(page, 'Run diagnosis').click();
+	await visible(page.getByText('Container exited after port bind conflict.', { exact: true }));
+	await visible(page.getByText('oppsai workload restart api-id', { exact: true }));
+	const diagReq = JSON.parse(requests.find(({ key }) => key === 'POST /api/recovery/process/diagnose').body);
+	assert.equal(diagReq.model, 'gpt-5-codex');
+	assert.equal(diagReq.effort, 'high');
+	assert.equal(diagReq.query, 'port');
+	await button(page, 'Approve & Run Fix').click();
+	await visible(page.getByText(/Fix applied and verified for/));
+	assert.equal(containerStatus, 'running');
+});

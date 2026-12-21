@@ -279,6 +279,42 @@ func (h Handler) workload(w http.ResponseWriter, r *http.Request, id, folder, ru
 	api.JSON(w, http.StatusOK, workloadResponse{WorkloadResult: result, URL: liveURL})
 }
 
+// RunWorkloadAction executes a typed workload action and returns its live URL when running.
+func (h Handler) RunWorkloadAction(ctx context.Context, id, folder, runtime, action string) (platform.WorkloadResult, string, error) {
+	if runtime == "static" || runtime == "compose" {
+		return platform.WorkloadResult{}, "", platform.ErrWorkloadInvalid
+	}
+	if h.Workloads == nil {
+		return platform.WorkloadResult{}, "", errors.New("workload manager unavailable")
+	}
+	req := platform.WorkloadRequest{Action: action, ID: id}
+	if action == "deploy" {
+		cfg, vars, err := loadConfiguration(ctx, h.DB, id)
+		if err != nil {
+			return platform.WorkloadResult{}, "", err
+		}
+		cfg = suggestedConfig(cfg, runtime)
+		req.Folder, req.Config, req.Environment = folder, &cfg, vars
+	}
+	if !req.Valid() {
+		return platform.WorkloadResult{}, "", platform.ErrWorkloadInvalid
+	}
+	opCtx, finish, ok := h.operations.begin(ctx, id)
+	if !ok {
+		return platform.WorkloadResult{}, "", platform.ErrWorkloadBusy
+	}
+	defer finish()
+	result, err := h.Workloads.Workload(opCtx, req)
+	if err != nil {
+		return platform.WorkloadResult{}, "", err
+	}
+	var liveURL string
+	if result.Running && result.Port > 0 {
+		liveURL = h.workloadLiveURL(id, result.Port)
+	}
+	return result, liveURL, nil
+}
+
 func (h Handler) workloadLogs(w http.ResponseWriter, r *http.Request) {
 	id, folder, runtime, err := h.lookupProject(r)
 	if err != nil {

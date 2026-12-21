@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AnisShreyan/OppsAi/internal/ai"
 	"github.com/AnisShreyan/OppsAi/internal/api"
 	"github.com/AnisShreyan/OppsAi/internal/operations"
 	"github.com/AnisShreyan/OppsAi/internal/platform"
+	"github.com/AnisShreyan/OppsAi/internal/rag"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -26,17 +28,26 @@ var (
 )
 
 type Handler struct {
-	manager      platform.RecoveryManager
-	worker       platform.WorkloadManager
-	catalog      []CatalogRepair
-	readLogs     func(context.Context, string) (string, error)
-	diagnose     func(context.Context, string, map[string]any, string, string) (string, error)
-	openIncident func(context.Context, string) (string, error)
-	readIncident func(context.Context, string) (string, bool, error)
-	sessionID    func(*http.Request) (string, error)
-	audit        func(*http.Request, string, string, string) error
-	approvals    operations.Approvals
-	slots        chan struct{}
+	manager          platform.RecoveryManager
+	serviceManager   platform.ServiceManager
+	worker           platform.WorkloadManager
+	db               *sql.DB
+	catalog          []CatalogRepair
+	readLogs         func(context.Context, string) (string, error)
+	diagnose         func(context.Context, string, map[string]any, string, string) (string, error)
+	openIncident     func(context.Context, string) (string, error)
+	readIncident     func(context.Context, string) (string, bool, error)
+	inventory        func(context.Context) ([]platform.InventoryItem, error)
+	projectRAG       func(context.Context, string, string) ([]rag.Chunk, error)
+	workloadRun      func(context.Context, string, string, string, string) (platform.WorkloadResult, string, error)
+	embeddingAddress string
+	embeddingModel   string
+	sessionID        func(*http.Request) (string, error)
+	audit            func(*http.Request, string, string, string) error
+	approvals        operations.Approvals
+	processMu        sync.Mutex
+	processPlans     map[string]processPlanMeta
+	slots            chan struct{}
 }
 
 func New(
@@ -52,8 +63,27 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Post("/incidents/{id}/recovery", h.plan)
 	r.Post("/recovery/podman-worker", h.planWorker)
 	r.Post("/recovery/podman-worker/{planId}/approve", h.approveWorker)
+	r.Get("/recovery/process/rag", h.processRAGHandler)
+	r.Post("/recovery/process/diagnose", h.diagnoseProcess)
+	r.Post("/recovery/process/{planId}/approve", h.approveProcess)
 	r.Post("/services/{unit}/recovery-incident", h.prepareIncident)
 	r.Post("/incidents/{id}/recovery/{planId}/approve", h.approve)
+}
+
+func (h *Handler) SetDB(db *sql.DB)                        { h.db = db }
+func (h *Handler) SetServiceManager(m platform.ServiceManager) { h.serviceManager = m }
+func (h *Handler) SetInventory(fn func(context.Context) ([]platform.InventoryItem, error)) {
+	h.inventory = fn
+}
+func (h *Handler) SetProjectRAG(fn func(context.Context, string, string) ([]rag.Chunk, error)) {
+	h.projectRAG = fn
+}
+func (h *Handler) SetWorkloadRunner(fn func(context.Context, string, string, string, string) (platform.WorkloadResult, string, error)) {
+	h.workloadRun = fn
+}
+func (h *Handler) SetEmbedding(address, model string) {
+	h.embeddingAddress = address
+	h.embeddingModel = model
 }
 
 // SetIncidentOpener records a freshly observed service failure.

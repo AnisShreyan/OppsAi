@@ -114,6 +114,11 @@ func (h Handler) rag(w http.ResponseWriter, r *http.Request) {
 	api.JSON(w, http.StatusOK, result)
 }
 
+// RetrieveContext runs hybrid RAG retrieval for a workspace folder.
+func (h Handler) RetrieveContext(ctx context.Context, folder, query string) (RAGResult, error) {
+	return h.retrieveProjectContext(ctx, folder, query, ragReturnLimit, maxBuildContext)
+}
+
 func (h Handler) retrieveProjectContext(ctx context.Context, folder, query string, limit, maxBytes int) (RAGResult, error) {
 	ws, root, err := h.openProjectRoot(folder)
 	if err != nil {

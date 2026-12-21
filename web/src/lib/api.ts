@@ -78,6 +78,44 @@ export type ProjectApplyResponse = { applied: number; runtime: string; files: st
 export type ProjectSummary = { name: string; path: string; runtime: string };
 export type Project = ProjectSummary & { id: string | number; createdAt: string; liveUrl?: string; deployError?: string; deploymentQueued?: boolean };
 export type Incident = { id: string; title: string; severity: string; status: string; summary: string; firstSeen: string; lastSeen: string; service?: string };
+export type ProcessRAGReport = {
+	searchMode: string;
+	indexedDocs: number;
+	totalBytes: number;
+	totalChunks: number;
+	truncated: boolean;
+	query: string;
+	chunks: RAGChunk[];
+	capabilities: {
+		manageableSystemd: boolean;
+		canStart: boolean;
+		canRestart: boolean;
+		canCatalog: boolean;
+		canWorkerRepair: boolean;
+		canWorkload: boolean;
+		projectId?: string;
+		projectRuntime?: string;
+	};
+};
+export type ProcessDiagnosisPlan = {
+	id?: string;
+	service: string;
+	kind: string;
+	action: string;
+	executable: boolean;
+	observedStatus: string;
+	diagnosis: string;
+	risk?: string;
+	commands?: string[];
+	checkCommand?: string;
+	repair?: { command: string[]; check: string[] };
+	expiresAt?: string;
+	searchMode: string;
+	ragChunks: RAGChunk[];
+	logEvidence?: string;
+	logStatus?: string;
+	projectId?: string;
+};
 export type PendingAILogin = { verificationUrl: string; userCode: string };
 export type AIStatus = {
 	available: boolean;
