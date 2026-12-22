@@ -668,3 +668,11 @@ See the [release readiness report](docs/release-readiness.md) for outstanding re
 
 - Frontend check and build, all 29 browser tests, Go tests and vet passed. The Podman detail regression verifies the worker control is visible, the conflicting catalog warning is absent, and a healthy probe does not send an approval request. The browser uses mocked worker responses.
 - Bash syntax, Python AST parsing and `git diff --check` passed. The workflow gates publication on in-place upgrade checks from alpha.13 on both Linux architectures. HTTPS push requires credentials unavailable in this workspace.
+
+### Guided alpha.15 installation
+
+- Updated the guided installer to verify and install alpha.15 directly with the existing Podman, Codex and Nginx setup prompts. Shared project hosting now uses a separately pinned setup script instead of executing an older release updater.
+- Updated the README and packaged the guided script and revised instructions for the public documentation site. Bash syntax and git diff checks passed. A live VPS install was not run.
+
+- Tested the exact guided installer on a disposable Ubuntu 24.04 ARM64 Lima VM, first with a fresh install and then with `--clean-install`. Both reported alpha.15 and passed the rootless Podman API check, Codex App Server availability, Nginx HTTPS health, and shared project route policy. The VM used a trusted fixture certificate with Certbot issuance simulated.
+- The clean reinstall archived the original configuration and workspace marker. The archived SQLite database passed its integrity check and retained its marker. The new database and workspace lacked the old markers. The published installer matched the tested script byte for byte. GitHub HTTPS credentials were unavailable and SSH authentication was rejected.

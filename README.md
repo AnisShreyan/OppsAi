@@ -12,10 +12,10 @@ Use a **fresh Ubuntu 24.04 or Debian 13 VPS** running systemd on **AMD64 (`x86_6
 
 > **Want HTTPS at `https://panel.example.com/`?** Point your DNS `A`/`AAAA` record at the VPS and open TCP ports `80` and `443` before running setup (keep `8088` private).
 
-Run this one-line installer on the **VPS terminal**:
+Run this one-line installer on the **VPS terminal** to install alpha.15 directly:
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai
+f=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" https://oppsai-guide-anis.gentlebuttercup32.chatgpt.site/install-guided-alpha15.sh -o "$f" && printf '%s  %s\n' '91dd9927cf813b177a6f9cb75847b44a051a8df222b11ef3d8dab3f597fdb75a' "$f" | sha256sum -c - && bash "$f"
 ```
 
 During setup:
@@ -27,20 +27,20 @@ During setup:
 If you skipped or need to repair Codex later on the VPS:
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --codex-only
+f=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" https://oppsai-guide-anis.gentlebuttercup32.chatgpt.site/install-guided-alpha15.sh -o "$f" && printf '%s  %s\n' '91dd9927cf813b177a6f9cb75847b44a051a8df222b11ef3d8dab3f597fdb75a' "$f" | sha256sum -c - && bash "$f" --codex-only
 ```
 
 ---
 
 ## Publish projects on your existing HTTPS dashboard
 
-Update a managed VPS to alpha.4 with one command. The updater preserves the existing database, workspace, configuration and settings, and makes a backup before switching versions. Pause project writes and take a VPS snapshot before updating.
+On an existing guided HTTPS installation, this command configures the managed shared-host Nginx route.
 
 ```bash
-update=$(curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.4/update-alpha.sh) && sudo bash -c "$update" oppsai
+f=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" https://oppsai-guide-anis.gentlebuttercup32.chatgpt.site/install-guided-alpha15.sh -o "$f" && printf '%s  %s\n' '91dd9927cf813b177a6f9cb75847b44a051a8df222b11ef3d8dab3f597fdb75a' "$f" | sha256sum -c - && bash "$f" --project-hosting
 ```
 
-The updater installs alpha.4 and adds the managed Nginx route on the existing dashboard certificate. Existing and future verified deployments receive a live link immediately, for example `https://panel.example.com/p/PROJECT_ID/`. The project is served from the dashboard's root domain; no extra domain or DNS record is required. Podman and its rootless networking, storage and pod dependencies are installed automatically by the guided installer when missing.
+The setup adds the managed Nginx route on the existing dashboard certificate. Existing and future verified deployments receive a live link immediately, for example `https://panel.example.com/p/PROJECT_ID/`. The project is served from the dashboard's root domain; no extra domain or DNS record is required. Podman and its rootless networking, storage and pod dependencies are installed automatically by the guided installer when missing.
 
 Shared hosting isolates project documents using an opaque browser sandbox. It strips dashboard cookies and authorization headers from project requests and strips upstream cookies and sensitive response headers. Browser scripts, anonymous API requests and forms can run. Apps must honor their URL prefix. Browser storage, authenticated cookies, service workers, protocol upgrades and popups are restricted. Use a separate projects hostname for applications that need those capabilities.
 
@@ -51,7 +51,7 @@ On current source builds, the project listener serves verified static sites and 
 For an existing VPS running the current source build, choose a separate public projects hostname with `--project-hosting projects.example.com`.
 
 ```bash
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --project-hosting projects.example.com
+f=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" https://oppsai-guide-anis.gentlebuttercup32.chatgpt.site/install-guided-alpha15.sh -o "$f" && printf '%s  %s\n' '91dd9927cf813b177a6f9cb75847b44a051a8df222b11ef3d8dab3f597fdb75a' "$f" | sha256sum -c - && bash "$f" --project-hosting projects.example.com
 ```
 
 This creates the dedicated Nginx site, requests its certificate, updates only the project hosting settings and retains a configuration backup in `/var/backups/oppsai-projects.*`. The dashboard and project origins must differ. Keep workload ports private. Apps using the shared prefix must use relative URLs or honor `X-Forwarded-Prefix`.
@@ -63,10 +63,10 @@ Your configuration (`/etc/oppsai`), SQLite database (`/var/lib/oppsai`), Codex s
 ### Update a managed alpha installation and repair Codex sandboxing
 
 ```bash
-updater=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/main/scripts/get-oppsai.sh) && bash -c "$updater" oppsai --update
+f=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" https://oppsai-guide-anis.gentlebuttercup32.chatgpt.site/install-guided-alpha15.sh -o "$f" && printf '%s  %s\n' '91dd9927cf813b177a6f9cb75847b44a051a8df222b11ef3d8dab3f597fdb75a' "$f" | sha256sum -c - && bash "$f" --update
 ```
 
-The guided updater verifies and applies alpha.4 in place when needed using the existing backup and health-check flow. When Codex is installed, it loads the distribution's Bubblewrap AppArmor profile on hosts that restrict unprivileged user namespaces, checks Bubblewrap as the OppsAi account and restarts the dashboard. On an existing alpha.4 install this repairs sandbox setup without reinstalling OppsAi.
+The guided updater verifies and applies alpha.15 in place when needed using the existing backup and health-check flow. When Codex is installed, it loads the distribution's Bubblewrap AppArmor profile on hosts that restrict unprivileged user namespaces, checks Bubblewrap as the OppsAi account and restarts the dashboard. On an existing alpha.15 install this repairs sandbox setup without reinstalling OppsAi.
 
 ### Option A: Update directly from Git (`main`) on the VPS
 
@@ -141,10 +141,10 @@ sudo -u oppsai oppsai doctor
 
 ### Option C: Update between packaged GitHub prereleases
 
-For existing managed installations tracking GitHub Releases, use the alpha.4 update package:
+For existing managed installations tracking GitHub Releases, use the alpha.15 update package:
 
 ```sh
-update=$(curl -fsSL https://github.com/AnisShreyan/OppsAi/releases/download/v0.1.0-alpha.4/update-alpha.sh) && sudo bash -c "$update" oppsai
+f=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" https://oppsai-guide-anis.gentlebuttercup32.chatgpt.site/install-guided-alpha15.sh -o "$f" && printf '%s  %s\n' '91dd9927cf813b177a6f9cb75847b44a051a8df222b11ef3d8dab3f597fdb75a' "$f" | sha256sum -c - && bash "$f" --update
 ```
 
 For `v0.1.0-alpha -> v0.1.0-alpha.1` specifically:
@@ -287,12 +287,12 @@ sudo oppsai uninstall --yes
 
 ---
 
-## Clean install alpha.4 on a VPS
+## Clean install alpha.15 on a VPS
 
-Run this command on the VPS to clean-install the published alpha.4 package. It archives the previous configuration, database, workspace, service files, Nginx sites and binaries under `/var/backups/oppsai-clean.*`, then creates a fresh dashboard and workspace. It automatically installs and verifies rootless Podman plus its networking, storage and pod dependencies. During setup, enter the existing dashboard domain; the installer configures HTTPS through Nginx and routes deployment live URLs through that same domain.
+Run this command on the VPS to clean-install the published alpha.15 package. It archives the previous configuration, database, workspace, service files, Nginx sites and binaries under `/var/backups/oppsai-clean.*`, then creates a fresh dashboard and workspace. It automatically installs and verifies rootless Podman plus its networking, storage and pod dependencies. During setup, enter the existing dashboard domain; the installer configures HTTPS through Nginx and routes deployment live URLs through that same domain.
 
 ```sh
-installer=$(curl -fsSL https://raw.githubusercontent.com/AnisShreyan/OppsAi/a39296cb844dfa9bc29d59f4bfc9600ad43cbe99/scripts/get-oppsai.sh) && bash -c "$installer" oppsai --clean-install
+f=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" https://oppsai-guide-anis.gentlebuttercup32.chatgpt.site/install-guided-alpha15.sh -o "$f" && printf '%s  %s\n' '91dd9927cf813b177a6f9cb75847b44a051a8df222b11ef3d8dab3f597fdb75a' "$f" | sha256sum -c - && bash "$f" --clean-install
 ```
 
 This initializes a new dashboard administrator and default empty workspace. It stops existing workloads using the dedicated Podman socket; custom external project directories and volumes remain separate. Keep the backup directory private. To update an existing VPS while preserving its data and settings, use the **Update Anytime from SSH** command above instead of `--clean-install`.
