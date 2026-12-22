@@ -4,6 +4,16 @@ OppsAi is a self-hosted Linux VPS management dashboard built around Codex. Build
 
 **[Official documentation](https://oppsai.anis.ink/)** covers installation, VPS setup, deployment, and recovery.
 
+
+## Live demo
+
+Try the [OppsAi demo dashboard](https://oppsai2.anis.ink/).
+
+- **Username:** `anis`
+- **Password:** `Abcdxyz@1234`
+
+The demo is a shared, disposable VPS with administrator access. Explore the demo projects, Codex integration, and repair workflows. Please avoid uploading private information or connecting personal credentials. Data may be reset at any time.
+
 The Go dashboard embeds a SvelteKit frontend and stores settings, sessions, projects, incidents, and audit events in SQLite. A separate agent handles restricted Linux operations over a Unix socket.
 
 See the [product overview](docs/product-overview.md), [release readiness report](docs/release-readiness.md), [compatibility matrix](docs/compatibility.md), and [security model](docs/security.md).
