@@ -1,6 +1,10 @@
 # OppsAi
 
-OppsAi is a self-hosted Linux VPS management panel. The Go dashboard embeds a SvelteKit frontend and stores settings, sessions, projects, incidents, and audit events in SQLite. A separate agent handles restricted Linux operations over a Unix socket.
+OppsAi is a self-hosted Linux VPS management dashboard built around Codex. Build and deploy projects, diagnose service failures from logs, and review and approve fixes from the same dashboard.
+
+**[Official documentation](https://oppsai.anis.ink/)** covers installation, VPS setup, deployment, and recovery.
+
+The Go dashboard embeds a SvelteKit frontend and stores settings, sessions, projects, incidents, and audit events in SQLite. A separate agent handles restricted Linux operations over a Unix socket.
 
 See the [product overview](docs/product-overview.md), [release readiness report](docs/release-readiness.md), [compatibility matrix](docs/compatibility.md), and [security model](docs/security.md).
 
